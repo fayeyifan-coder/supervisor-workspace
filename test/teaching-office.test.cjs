@@ -93,3 +93,31 @@ test('monthly communication uses clipped dates and preserves later week blocks',
  assert(displayed.includes('合成事实5'));
  assert(!displayed.includes('合成原样学生'));
 });
+
+test('group review shares one workbook and leaves unknown effective percentages empty',async()=>{
+ const {teamWorkbook}=require('../build/teaching-office-workbook.js');
+ const book=new Workbook(), ws=book.addWorksheet('合成复盘表');
+ for(let i=1;i<=15;i++)ws.getCell(5,i).font={name:'Microsoft YaHei'};
+ for(const addr of ['A1:O1','A2:O2','A3:C3','G3:H3','J3:M3','D3:D4','E3:E4','F3:F4','I3:I4','N3:N4','O3:O4'])ws.mergeCells(addr);
+ const layout=await loadOfficeLayout(Buffer.from(await book.xlsx.writeBuffer()),'weekly');
+ const rows=Array.from({length:20},(_,n)=>({id:randomUUID(),alias:'合成学员'+n,grade:'七年级',range:{from:'2026-11-23',to:'2026-11-29'},
+  digest:'synthetic',facts:[],attendance:{count:n===0?2:0,minutes:n===0?89:null},plans:[],checks:[]}));
+ const result=new Workbook();
+ await result.xlsx.load(await teamWorkbook(layout,rows,new Map()));
+ const main=result.worksheets[0];
+ assert.equal(main.getCell('A2').value,'20 名 · 实际到课 1 人 / 2 人次');
+ assert.equal(main.getCell('B24').value,'合成学员19');
+ assert.equal(main.getCell('E5').value,null);
+ assert.equal(main.pageSetup.printTitlesRow,'1:4');
+});
+
+test('execution Word output preserves version and all source paragraphs as editable text',async()=>{
+ const {executionPlanDocx}=require('../build/teaching-office-word.js');
+ const zip=require('jszip');
+ const {emptyPlan}=require('../build/study-plan-model.js');
+ const fields={...emptyPlan(),title:'合成 <执行> 规划',term:'合成学期',notes:'合成备注',entries:[{month:'2月',week:'第5周',subject:'数学',kind:'week',content:'合成可编辑学习任务',estimated:'25分钟',from:'2026-02-27',to:'',sources:[]}]};
+ const contents=await zip.loadAsync(await executionPlanDocx({alias:'合成学生',grade:'七年级',selectedPlan:{revision:7,effectiveOn:'2026-02-01',startsOn:'2026-02-01',endsOn:'',reason:'合成修订',fields}},'2026-11-29'));
+ const xml=await contents.file('word/document.xml').async('string');
+ assert(xml.includes('第 7 版'));assert(xml.includes('&lt;执行&gt;'));assert(xml.includes('合成可编辑学习任务'));
+ assert(xml.includes('第5周'));
+});

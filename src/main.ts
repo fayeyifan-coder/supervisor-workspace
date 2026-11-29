@@ -695,6 +695,11 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     if(m1Version<16||!database||!operations||!workLog)throw new WorkspaceFault("invalid","教学办公需要 v16 或更新档案。");
     businessExportStores();
     const input=officeInput(raw);
+    if(input.kind==="plan"){
+      const preview=prepareOffice({m1:database.protectionConnection(),ops:operations.protectionConnection(),work:workLog.protectionConnection()},
+       database.students(),input,Buffer.from("sw-execution-plan-docx-v1"));
+      office.set(preview);return preview;
+    }
     const choice=await dialog.showOpenDialog(window,{title:"选择本机教学文档 XLSX 模板",properties:["openFile"],
       filters:[{name:"Excel 工作簿",extensions:["xlsx"]}]});
     if(choice.canceled)return null;

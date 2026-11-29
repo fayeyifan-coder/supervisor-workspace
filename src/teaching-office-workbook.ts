@@ -16,6 +16,8 @@ export async function loadOfficeLayout(bytes:Buffer,kind:OfficeKind):Promise<Wor
  const main=book.worksheets[0];
  if(!main||main.state!=="visible"&&main.state!==undefined)fail("找不到可用的模板首张工作表。");
  const merges=mergeList(main);
+ if(kind==="weekly"&&(main.rowCount<5||main.columnCount<15||!["A1:O1","A3:C3","G3:H3","J3:M3"].every(range=>merges.includes(range))))
+  fail("复盘模板需采用已登记的 A:O 表头与合并结构。");
  if(kind==="parent"&&(main.rowCount<32||main.columnCount<9||!["A1:I1","A2:I2","C5:I6","C7:I9","C28:I30","C31:I32"].every(range=>merges.includes(range))))
   fail("家校沟通模板需采用已登记的四周 A1:I32 版式。");
  if(kind==="progress"&&(main.rowCount<30||main.columnCount<15||
@@ -178,4 +180,36 @@ export async function parentWorkbook(source:Worksheet,item:OfficeItem,manual:Off
 
 export function officeWorkbook(kind:OfficeKind,source:Worksheet,item:OfficeItem,manual:OfficeEdit|undefined,at:string){
  return kind==="parent"?parentWorkbook(source,item,manual):progressWorkbook(source,item,manual,at);
+}
+
+export async function teamWorkbook(source:Worksheet,items:OfficeItem[],edits:Map<string,OfficeEdit>):Promise<Buffer>{
+ const Excel=require("./exceljs.runtime.js") as typeof import("exceljs"),book=new Excel.Workbook(),extra:Extra[]=[];
+ const sheet=copyLayout(book,source,"多学生周复盘",items.length+4,15);
+ sheet.getCell("A1").value="学生每周复盘 · "+items[0].range.from+" 至 "+items[0].range.to;
+ const visits=items.reduce((n,row)=>n+(row.attendance?.count??0),0);
+ sheet.getCell("A2").value=items.length+" 名 · 实际到课 "+items.filter(row=>row.attendance?.count).length+" 人 / "+visits+" 人次";
+ for(const [cell,label] of Object.entries({A4:"序号",B4:"名字",C4:"年级",D3:"周出勤课时",E3:"有效占比",F3:"家长沟通",G3:"目标完成情况",
+   G4:"计划",H4:"实际",I3:"作业",J3:"习惯",J4:"草稿",K4:"笔记",L4:"审题",M4:"错题",N3:"问题/干预",O3:"备注"})){
+  sheet.getCell(cell).value=label;
+ }
+ for(const [index,item] of items.entries()){
+  const row=index+5,manual=edits.get(item.id),progress=item.progress;
+  sheet.getCell(row,1).value=index+1;sheet.getCell(row,2).value=item.alias;sheet.getCell(row,3).value=item.grade;
+  const put=(col:string,value:string,label:string)=>compact(sheet,col+row,value,extra,item.alias+" "+label);
+  put("D",item.attendance?item.attendance.count+" 次"+(item.attendance.minutes!==null?" · 在校 "+item.attendance.minutes+" 分钟":""):"","实际到课");
+  put("F",item.contacts?.join("\n")??"","已登记诉求与跟进");
+  put("G",item.plans.join("\n"),"计划");
+  put("H",[progress?"已确认计划项 "+progress.planned+" · 有执行 "+progress.executed+" · 明确完成 "+progress.completed+" · 跳过 "+progress.skipped+" · 待核对来源 "+progress.uncertain:"",
+    ...item.facts.map(f=>f.date+" · "+f.content+" · "+f.completion),...item.checks].filter(Boolean).join("\n"),"实际执行与检测");
+  const habits=item.facts.flatMap(f=>f.tags);
+  for(const [col,pattern] of [["I",/作业/],["J",/草稿/],["K",/笔记/],["L",/审题/],["M",/错题/]] as const){
+   put(col,[...new Set(habits.filter(h=>pattern.test(h)))].join("；"),"已登记观察");
+  }
+  put("N",[manual?.issues??item.issues,...item.facts.flatMap(f=>[f.issue,f.intervention])].filter(Boolean).join("\n"),"问题及教师干预");
+  put("O",[manual?.evaluation??item.evaluations,manual?.next??item.next].filter(Boolean).join("\n"),"评价及下周安排");
+  extra.push({label:item.alias+" 来源",text:(item.reviewRevision?"确认复盘第 "+item.reviewRevision+" 版":"实时事实")+" · "+item.digest});
+ }
+ sheet.pageSetup.printTitlesRow="1:4";
+ addExtra(book,extra);
+ return Buffer.from(await book.xlsx.writeBuffer({useStyles:true,useSharedStrings:true}));
 }

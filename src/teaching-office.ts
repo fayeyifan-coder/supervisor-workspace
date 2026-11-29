@@ -5,6 +5,8 @@ import { fingerprint, readReview, reviewRange, type ReviewView } from "./learnin
 import { planId, planObject, planString } from "./study-plans";
 import { readDetectionRevision, resolveDetectionSource } from "./student-records";
 import { monthFacts, monthRanges, feedbackFrom, monthFingerprint } from "./teaching-office-month";
+import { studentPlanViews } from "./study-plan-versions";
+import { readWeeklyManagement } from "./learning-week-overview";
 import { WorkspaceFault } from "./workspace-fault";
 import type { ManualMetric, Metric, OfficeEdit, OfficeInput, OfficeItem, OfficePreview } from "./teaching-office-model";
 
@@ -18,7 +20,7 @@ const labels: Record<string, string> = {
 
 export function officeInput(raw: unknown): OfficeInput {
  const r=planObject(raw);
- if((r.kind!=="progress"&&r.kind!=="parent")||!["prefer-confirmed","confirmed","live"].includes(String(r.source)))fail("请选择教学文档及事实来源。");
+ if(!["progress","parent","weekly","plan"].includes(String(r.kind))||!["prefer-confirmed","confirmed","live"].includes(String(r.source)))fail("请选择教学文档及事实来源。");
  let ids: string[]|null=null;
  if(r.studentIds!==null){
   if(!Array.isArray(r.studentIds)||r.studentIds.length<1||r.studentIds.length>100)fail("请选择 1 至 100 名学生。");
@@ -40,10 +42,28 @@ export function officeInput(raw: unknown): OfficeInput {
   const weeks=monthRanges(range.from.slice(0,7));
   if(weeks[0].from!==range.from||weeks.at(-1)!.to!==range.to)fail("家校沟通请选择完整自然月。");
  }
- return {kind,range,source:r.source as OfficeInput["source"],studentIds:ids,revisions};
+ const plans:OfficeInput["plans"]=Object.create(null);
+ if(r.plans!==undefined){
+  const choices=Object.entries(planObject(r.plans));
+  if(choices.length>100)fail("选择的执行版本过多。");
+  for(const [studentId,raw] of choices){
+   const selected=planObject(raw),revision=Number(selected.revision);
+   if(typeof selected.revision!=="number"||!Number.isSafeInteger(revision)||revision<=0)fail("执行版本无效。");
+   plans![planId(studentId)]={planId:planId(selected.planId),revision};
+  }
+ }
+ return {kind,range,source:r.source as OfficeInput["source"],studentIds:ids,revisions,plans};
 }
 
 function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput): OfficeItem|undefined {
+ if(input.kind==="plan"){
+  const list=studentPlanViews(stores.m1,student.id).flatMap(plan=>(plan.versions??[]).map(version=>({planId:plan.id,version})));
+  const choice=input.plans?.[student.id];
+  const plan=list.find(row=>row.planId===choice?.planId&&row.version.revision===choice?.revision);
+  return {id:student.id,alias:student.alias,grade:student.grade,range:input.range,
+   digest:plan?fingerprint(plan):"",reviewRevision:null,confirmedRevisions:[],outdated:false,facts:[],plans:[],checks:[],evaluations:"",issues:"",next:"",
+   planChoices:list.map(row=>({planId:row.planId,revision:row.version.revision,title:row.version.fields.title,effectiveOn:row.version.effectiveOn})),selectedPlan:plan?.version};
+ }
  const options=view.history.filter(row=>row.state==="confirmed");
  const selected=input.revisions?.[student.id];
  const snap=input.source==="live"?undefined:selected===undefined?options[0]:options.find(row=>row.revision===selected);
@@ -76,6 +96,11 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
  return {id:student.id,alias:student.alias,grade:student.grade,range:input.range,digest:weeks?monthFingerprint(snap?.sourceDigest??view.sourceDigest,weeks):snap?.sourceDigest??fingerprint([view.sourceDigest,rows]),
   ...(weeks?{weeks,feedback:feedbackFrom(weeks)}:{}),
   reviewRevision:snap?.revision??null,confirmedRevisions:options.map(row=>row.revision),outdated:Boolean(snap&&snap.sourceDigest!==view.sourceDigest),
+  attendance:{count:facts.visits.length,minutes:facts.onSiteMinutes},
+  progress:{planned:facts.plans.length,executed:facts.plans.filter(x=>x.evidence?.executed??["recorded","executed"].includes(x.execution)).length,
+   completed:facts.plans.filter(x=>x.evidence?.completed??x.execution==="recorded").length,
+   skipped:rows.filter(x=>x.completion==="跳过").length,uncertain:facts.facts.filter(x=>x.planningNeedsReview).length},
+  contacts:facts.contacts.map(row=>row.date+" · "+row.text),
   facts:rows,evaluations:snap?.notes.evaluation??"",issues:snap?.notes.issues??"",next:[snap?.notes.next,...rows.map(r=>r.next)].filter(Boolean).join("\n"),
   checks:[...new Set([...scores,...results])],plans};
 }
@@ -86,9 +111,15 @@ export function prepareOffice(stores:Stores,students:Student[],raw:unknown,templ
   students.filter(s=>(s.lifecycleStatus??"active")==="active");
  if(selected.length===0||selected.length>100)fail("请选择 1 至 100 名学生。");
  const preview:OfficePreview={kind:input.kind,token:randomUUID(),templateSha256:officeDigest(template),items:[],skipped:[]};
+ const weekly=input.kind==="weekly"?readWeeklyManagement(stores,selected,{range:input.range,subject:"",lifecycle:"all",status:"all"}):undefined;
+ const summary=new Map(weekly?.rows.map(row=>[row.studentId,row]));
  for(const student of selected){
   const view=readReview(stores,student.id,input.range);
   const item=project(stores,student,view,input);
+  const live=summary.get(student.id);
+  if(item&&live&&!item.reviewRevision&&item.progress){
+   item.progress.planned=live.planned;item.progress.executed=live.executed;item.progress.completed=live.completed;
+  }
   if(item)preview.items.push(item);
   else preview.skipped.push({id:student.id,alias:student.alias,message:"所选日期没有可用的确认复盘快照。"});
  }

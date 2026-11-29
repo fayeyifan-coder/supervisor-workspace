@@ -6,7 +6,8 @@ import { requireExportDestination } from "./business-export-files";
 import { planId, planObject } from "./study-plans";
 import { officeDigest, officeEdits } from "./teaching-office";
 import { officeTitles } from "./teaching-office-model";
-import { officeWorkbook } from "./teaching-office-workbook";
+import { executionPlanDocx } from "./teaching-office-word";
+import { officeWorkbook,teamWorkbook } from "./teaching-office-workbook";
 import type { OfficeGenerated, OfficePreview } from "./teaching-office-model";
 import { WorkspaceFault } from "./workspace-fault";
 
@@ -14,7 +15,7 @@ const conflict=(message:string):never=>{throw new WorkspaceFault("conflict",mess
 const stem=(value:string)=>value.replace(/[<>:"/\\|?*\x00-\x1f]/gu,"").trim().slice(0,35)||"学生";
 
 export async function publishOfficeFile(folder:string,leaf:string,data:Buffer){
- if(!/^[^<>:"/\\|?*\x00-\x1f]+\.xlsx$/u.test(leaf))conflict("教学文档文件名无效。");
+ if(!/^[^<>:"/\\|?*\x00-\x1f]+\.(?:xlsx|docx)$/u.test(leaf))conflict("教学文档文件名无效。");
  const checked=await realpath(folder);
  if(checked.toLowerCase()!==folder.toLowerCase()||!(await lstat(folder)).isDirectory())conflict("无法核对教学文档目录。");
  const temp=join(folder,".pending-"+randomUUID());
@@ -28,10 +29,10 @@ export async function publishOfficeFile(folder:string,leaf:string,data:Buffer){
   return published;
  }finally{await unlink(temp).catch(()=>undefined);}
 }
-type OfficeSession={preview:OfficePreview;layout:Worksheet;parent?:string;folder?:string;made:Map<string,OfficeGenerated>};
+type OfficeSession={preview:OfficePreview;layout?:Worksheet;parent?:string;folder?:string;made:Map<string,OfficeGenerated>};
 export class OfficeFiles{
  private current?:OfficeSession;
- set(preview:OfficePreview, layout:Worksheet){
+ set(preview:OfficePreview, layout?:Worksheet){
   this.current={preview,layout,made:new Map()};
  }
  private get(token:unknown){
@@ -53,12 +54,24 @@ export class OfficeFiles{
   }
   requireExportDestination(draft.parent!,forbidden);
   const rows:OfficeGenerated[]=[...draft.preview.skipped];
+  if(draft.preview.kind==="weekly"&&draft.preview.items.length){
+   const item=draft.preview.items[0],prior=draft.made.get(item.id);
+   if(prior)return [...rows,prior];
+   try{
+    const bytes=await teamWorkbook(draft.layout!,draft.preview.items,edits);
+    const path=await publishOfficeFile(draft.folder,"学生周复盘-"+item.range.from+".xlsx",bytes);
+    const result={id:item.id,alias:draft.preview.items.length+" 名学生 · 周复盘",path,sha256:officeDigest(bytes),bytes:bytes.length};
+    draft.made.set(item.id,result);return [...rows,result];
+   }catch{return [...rows,{id:item.id,alias:"多学生周复盘",message:"汇总文件生成失败，请检查目录后重试。"}];}
+  }
   for(const [index,item] of draft.preview.items.entries()){
    const previous=draft.made.get(item.id);
    if(previous){rows.push(previous);continue;}
    try{
-    const at=new Date().toISOString(),bytes=await officeWorkbook(draft.preview.kind,draft.layout,item,edits.get(item.id),at);
-    const path=await publishOfficeFile(draft.folder,(index+1)+"-"+stem(item.alias)+"-"+item.range.from+"-"+officeTitles[draft.preview.kind]+".xlsx",bytes);
+    const at=new Date().toISOString(),plan=draft.preview.kind==="plan";
+    if(plan&&!item.selectedPlan){rows.push({id:item.id,alias:item.alias,message:"请选择执行版本并重新预览。"});continue;}
+    const bytes=plan?await executionPlanDocx(item,at):await officeWorkbook(draft.preview.kind,draft.layout!,item,edits.get(item.id),at);
+    const path=await publishOfficeFile(draft.folder,(index+1)+"-"+stem(item.alias)+"-"+item.range.from+"-"+officeTitles[draft.preview.kind]+(plan?".docx":".xlsx"),bytes);
     const result={id:item.id,alias:item.alias,path,sha256:officeDigest(bytes),bytes:bytes.length};
     draft.made.set(item.id,result);rows.push(result);
    }catch{

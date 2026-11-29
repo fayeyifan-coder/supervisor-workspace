@@ -9,6 +9,10 @@ mkdirSync(join(root,'build'),{recursive:true});
 const license=readFileSync(join(directory,'LICENSE'),'utf8');
 writeFileSync(join(root,'build','exceljs.runtime.js'),'/*! ExcelJS '+metadata.version+'; MIT License\n'+license+'\n*/\n'+readFileSync(join(directory,'dist','exceljs.min.js'),'utf8'));
 
+const zip=require.resolve('jszip/dist/jszip.min.js');
+if(require('jszip/package.json').version!=='3.10.2')throw Error('Office ZIP runtime differs from lock');
+writeFileSync(join(root,'build','jszip.runtime.js'),readFileSync(zip));
+
 const saxesEntry=require.resolve('saxes');
 const saxesVersion=require('saxes/package.json').version;
 const xmlVersion=require('xmlchars/package.json').version;
