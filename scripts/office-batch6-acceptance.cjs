@@ -24,7 +24,7 @@ async function fixtures(output){
     const cell=sheet.getCell(row,col);
     cell.font={name:'Microsoft YaHei',size:10};
     cell.border={bottom:{style:'thin',color:{argb:'FF889388'}}};
-    sheet.getColumn(col).width=col===2||col===7||col===8?24:12;
+    sheet.getColumn(col).width=kind==="progress"?(col===1?16:col===2?30:9):kind==="weekly"?(col===7||col===8||col===14?22:10):12;
    }
   }
   for(const merge of spec.merges)sheet.mergeCells(merge);

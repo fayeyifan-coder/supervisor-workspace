@@ -102,7 +102,10 @@ export async function progressWorkbook(source:Worksheet,item:OfficeItem,manual:O
  do{
   page++;
   const sheet=copyLayout(book,source,page===1?"学习进度":"学习进度（续"+page+"）",30,15);
-  for(const [position,title] of Object.entries(progressHeaders))sheet.getCell(position).value=title;
+  for(const [position,title] of Object.entries(progressHeaders)){
+   const cell=sheet.getCell(position);cell.value=title;cell.alignment={...cell.alignment,vertical:"middle",wrapText:true};
+  }
+  const header=sheet.getRow(2);header.height=Math.max(header.height??24,42);
   sheet.getCell("A1").value=item.alias+" "+item.grade+" 学习进度表 "+item.range.from+" 至 "+item.range.to;
   for(const [start,end] of blocks){
    const group=items[i];
@@ -199,7 +202,9 @@ export async function teamWorkbook(source:Worksheet,items:OfficeItem[],edits:Map
   put("D",item.attendance?item.attendance.count+" 次"+(item.attendance.minutes!==null?" · 在校 "+item.attendance.minutes+" 分钟":""):"","实际到课");
   put("F",item.contacts?.join("\n")??"","已登记诉求与跟进");
   put("G",item.plans.join("\n"),"计划");
-  put("H",[progress?"已确认计划项 "+progress.planned+" · 有执行 "+progress.executed+" · 明确完成 "+progress.completed+" · 跳过 "+progress.skipped+" · 待核对来源 "+progress.uncertain:"",
+  const hasLearning=Boolean(progress?.planned||progress?.skipped||progress?.uncertain||item.facts.length||item.checks.length);
+  if(!hasLearning)sheet.getCell("H"+row).value="未登记";
+  if(hasLearning)put("H",[progress?"已确认计划项 "+progress.planned+" · 有执行 "+progress.executed+" · 明确完成 "+progress.completed+" · 跳过 "+progress.skipped+" · 待核对来源 "+progress.uncertain:"",
     ...item.facts.map(f=>f.date+" · "+f.content+" · "+f.completion),...item.checks].filter(Boolean).join("\n"),"实际执行与检测");
   const habits=item.facts.flatMap(f=>f.tags);
   for(const [col,pattern] of [["I",/作业/],["J",/草稿/],["K",/笔记/],["L",/审题/],["M",/错题/]] as const){
