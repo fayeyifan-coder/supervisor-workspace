@@ -23,6 +23,7 @@ import { readTracking } from "./learning-tracking";
 import { readReview } from "./learning-week-review";
 import { officeDigest, officeInput, prepareOffice } from "./teaching-office";
 import { loadOfficeLayout } from "./teaching-office-workbook";
+import { rejectUnmappedOfficeWord } from "./teaching-office-word";
 import { OfficeArchive } from "./teaching-office-archive";
 import { OfficeFiles } from "./teaching-office-files";
 import {applyBackupPageLimit,readBackupCapacity} from "./backup-capacity";
@@ -43,7 +44,7 @@ import { readBackupStatus, recordSuccessfulBackup } from "./backup-status";
 import { Diagnostics, sqliteErrorCode } from "./diagnostics";
 import { BusinessExportPlans } from "./business-export";
 import { BusinessExportFiles, requireExportDestination } from "./business-export-files";
-import { adjustSigninPlan, loadSigninTemplate, readSigninPlan, signinPlanKey, signinWorkbook, writeSigninFile } from "./signin-sheets";
+import { adjustSigninPlan, loadSigninTemplate, readSigninPlan, signinPlanKey, signinPhones, signinWorkbook, writeSigninFile } from "./signin-sheets";
 import { signinLabels } from "./signin-calendar";
 import { activeName, approvedSelection, approveActiveProfile, checkOriginalProtectionMode, isParentFollowUpProfile, isStudentEditProfile, studentServicesVersion, originalProfileSegments, readActivation, recoveryName, restoredStudentVersion, saveActivation, verifyActiveProfile, verifyProfileData,
   type ActivationState } from "./profile-activation";
@@ -673,7 +674,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     if (!store?.flexibilityEnabled || !m1 || state.pending || operationsPending.state().kind !== "empty") {
       throw new WorkspaceFault("recovery", "请先核对未决教务操作，再导出签到表。");
     }
-    const { input, changes, key, archive } = scheduleObject(raw);
+    const { input, changes, key, archive, phones, teacher } = scheduleObject(raw);
     if(archive!==undefined&&typeof archive!=="boolean")throw new WorkspaceFault("invalid","签到表归档选项无效。");
     const students = m1.students();
     const preview = readSigninPlan(store, students, input);
@@ -682,6 +683,8 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     const filter = [{ name: "Excel 工作簿", extensions: ["xlsx"] }];
     const source = await dialog.showOpenDialog(window, { title: "选择本机签到表原始模板", properties: ["openFile"], filters: filter });
     if (source.canceled) return null;
+    const template=await loadSigninTemplate(source.filePaths[0]);
+    const content=await signinWorkbook(template,preview,teacher,signinPhones(preview,phones));
     const destination = await dialog.showSaveDialog(window, { title: "保存预计签到表", filters: filter,
       defaultPath: join(production?.exports ?? "D:\\Codex-Development\\Exports", signinLabels[preview.input.kind] + "-" + preview.input.period + ".xlsx") });
     if (destination.canceled || !destination.filePath) return null;
@@ -691,14 +694,12 @@ async function start(owner: string, profile: string, state: ActivationState, ope
       throw new WorkspaceFault("invalid", "请选择正式档案和程序以外的导出位置。");
     }
     requireExportDestination(dirname(output), exportForbiddenRoots());
-    const template=await loadSigninTemplate(source.filePaths[0]);
-    const content=await signinWorkbook(template,preview);
     const result=await writeSigninFile(output,content,preview,exportForbiddenRoots());
     if(!archive)return result;
     try{
       const ids=[...new Set(preview.groups.flatMap(group=>group.members.map(row=>row.studentId)))];
       const record=await officeArchive.save({kind:"signin",format:"xlsx",displayName:basename(output),status:"generated",
-        createdAt:new Date().toISOString(),templateVersion:"Batch 3 签到版式",templateSha256:officeDigest(template),
+        createdAt:new Date().toISOString(),templateVersion:"机构原件定点填写",templateSha256:officeDigest(template),
         range:{from:preview.dates[0],to:preview.dates.at(-1)!},sources:ids.map(studentId=>({studentId,digest:signinPlanKey(preview),reviewRevision:null})),
         manual:[],signinChanges:changes as import("./signin-calendar").SigninChange[]},content,template);
       return {...result,archiveId:record.id};
@@ -708,16 +709,13 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     if(m1Version<16||!database||!operations||!workLog)throw new WorkspaceFault("invalid","教学办公需要 v16 或更新档案。");
     businessExportStores();
     const input=officeInput(raw);
-    if(input.kind==="plan"){
-      const preview=prepareOffice({m1:database.protectionConnection(),ops:operations.protectionConnection(),work:workLog.protectionConnection()},
-       database.students(),input,Buffer.from("sw-execution-plan-docx-v1"));
-      office.set(preview);return preview;
-    }
-    const choice=await dialog.showOpenDialog(window,{title:"选择本机教学文档 XLSX 模板",properties:["openFile"],
-      filters:[{name:"Excel 工作簿",extensions:["xlsx"]}]});
+    if(input.kind==="plan")rejectUnmappedOfficeWord();
+    const choice=await dialog.showOpenDialog(window,{title:"选择本机教学文档原件",properties:["openFile"],
+      filters:[{name:"Excel 工作簿",extensions:input.kind==="parent"?["xls","xlsx"]:["xlsx"]}]});
     if(choice.canceled)return null;
     if(!isTrusted(event,window))throw new WorkspaceFault("conflict","工作窗口已变化，请重新预览。");
-    const bytes=await loadSigninTemplate(choice.filePaths[0]),layout=await loadOfficeLayout(bytes,input.kind);
+    const sourcePath=choice.filePaths[0],legacy=/\.xls$/iu.test(sourcePath);
+    const bytes=await loadSigninTemplate(sourcePath,input.kind==="parent"),layout=await loadOfficeLayout(bytes,input.kind,legacy);
     const preview=prepareOffice({m1:database.protectionConnection(),ops:operations.protectionConnection(),work:workLog.protectionConnection()},
      database.students(),input,bytes);
     office.set(preview,layout,bytes);
@@ -766,7 +764,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   handle(channels.officeAttach,(event,id:unknown,mode:unknown)=>protect(event,async()=>{
     if(mode!=="final"&&mode!=="relink")throw new WorkspaceFault("invalid","未知文档操作。");
     planId(id);
-    const source=await dialog.showOpenDialog(window,{title:mode==="final"?"选择人工编辑或签字后的最终件":"选择同一摘要的原文件",properties:["openFile"],filters:[{name:"Office 文档",extensions:["xlsx","docx"]}]});
+    const source=await dialog.showOpenDialog(window,{title:mode==="final"?"选择人工编辑或签字后的最终件":"选择同一摘要的原文件",properties:["openFile"],filters:[{name:"Office 文档",extensions:["xlsx","xls","docx"]}]});
     if(source.canceled)return null;
     const local=source.filePaths[0];
     if(mode==="final")await officeArchive.attachFinal(id,local);else await officeArchive.relink(id,local);

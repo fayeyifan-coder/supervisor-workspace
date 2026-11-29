@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, link, mkdtemp, open, realpath, rmdir, stat, unlink } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
-import type { Worksheet } from "exceljs";
+import { fillTemplate, hasTemplateCell, putTemplateText } from "./template-fill";
 import type { Student } from "./contracts";
 import type { OperationsDatabase } from "./operations";
 import { scheduleId, scheduleObject } from "./recurring-schedule";
 import { shanghaiMinute, shanghaiParts } from "./schedule-calendar";
-import { signinDates, signinLabels, weekendGroupingLabels, type SigninChange, type SigninInput,
+import { signinDates, type SigninChange, type SigninInput,
   type SigninPreview, type SigninResult, type SigninSource } from "./signin-calendar";
 import { requireExportDestination } from "./business-export-files";
 import { WorkspaceFault } from "./workspace-fault";
@@ -121,8 +121,8 @@ export function templateLayout(input: Buffer, strict = false) {
     if (next > end) invalid("模板目录不完整。");
     if(strict){
       const name=input.toString("utf8",offset+46,offset+46+input.readUInt16LE(offset+28));
-      if(/(?:vba|externalLinks|embeddings|activeX|queryTables|connections|macroSheets|customXml)/iu.test(name)||
-        input.readUInt16LE(offset+8)&1)invalid("模板含外部链接、宏、加密或嵌入对象，请使用干净的 XLSX 副本。");
+      if(/(?:vba|externalLinks|embeddings|activeX|queryTables|connections|macroSheets|customXml|comments|threadedComments)/iu.test(name)||
+        input.readUInt16LE(offset+8)&1)invalid("模板含外部链接、宏、批注、加密或嵌入对象，请使用干净的 XLSX 副本。");
     }
     expanded += input.readUInt32LE(offset + 24);
     offset = next;
@@ -130,84 +130,74 @@ export function templateLayout(input: Buffer, strict = false) {
   if (offset !== end || expanded > 32 * 1024 * 1024) invalid("模板展开内容超过支持上限。");
 }
 
-export async function signinWorkbook(template: Buffer, preview: SigninPreview): Promise<Buffer> {
-  templateLayout(template);
-  const Excel = require("./exceljs.runtime.js") as typeof import("exceljs");
-  const original = new Excel.Workbook();
-  try { await original.xlsx.load(new Uint8Array(template).buffer); }
-  catch { invalid("无法打开签到表模板，请选择本地 .xlsx 原件。"); }
-  if (original.worksheets.length !== preview.groups.length) invalid("模板工作表数量与所选签到表类型不一致。");
-  const book = new Excel.Workbook();
-  book.creator = "Supervisor Workspace";
-  function applyTemplate(sheet: Worksheet, source: Worksheet, group: SigninPreview["groups"][number]) {
-    const merges = (source.model as unknown as { merges?: string[] }).merges ?? [];
-    const templateCol = [7, 6].find(width => {
-      const last = String.fromCharCode(64 + width);
-      return ["A1:" + last + "1", "A2:" + last + "2", "A3:A4", "B3:B4", "C3:" + last + "3"].every(value => merges.includes(value));
-    });
-    if (templateCol === undefined || source.pageSetup.orientation === "landscape" ||
-      (source.pageSetup.paperSize && source.pageSetup.paperSize !== 9)) invalid("模板需采用已登记的四行表头和 A4 纵向布局。");
-    const isWeekday = preview.input.kind === "weekday";
-    const outputCol = isWeekday ? 7 : 2 + preview.dates.length;
-    const last = String.fromCharCode(64 + outputCol);
-    const outputRows = Math.max(source.rowCount, 4 + group.members.length, 5);
-    if (outputRows > 500) invalid("纸质签到表超过 496 行，请缩小名单后重试。");
-    const bounded = (value: number | undefined, fallback: number, min: number, max: number) =>
-      Number.isFinite(value) && value! >= min && value! <= max ? value! : fallback;
-    for (let column = 1; column <= outputCol; column++) {
-      sheet.getColumn(column).width = bounded(source.getColumn(Math.min(column, templateCol)).width, column === 2 ? 16 : 14, 3, 65);
-    }
-    for (let row = 1; row <= outputRows; row++) {
-      const sourceRow = Math.min(row, Math.max(5, source.rowCount));
-      sheet.getRow(row).height = bounded(source.getRow(sourceRow).height, row <= 4 ? 22 : 24, 9, 90);
-      for (let column = 1; column <= outputCol; column++) {
-        const style = source.getCell(sourceRow, Math.min(column, templateCol)).style;
-        // Plain styles only. Never copy cells, links, formulas, metadata or original signatures.
-        sheet.getCell(row, column).style = structuredClone({
-          font: style.font, alignment: style.alignment, border: style.border, fill: style.fill, numFmt: "@",
-        });
-      }
-    }
-    const signatureEnd = isWeekday ? "F" : last;
-    for (const address of ["A1:" + last + "1", "A2:" + last + "2", "C3:" + signatureEnd + "3", "A3:A4", "B3:B4"]) sheet.mergeCells(address);
-    const sourceCodes: Record<SigninSource, string> = {appointment: "排", rule: "规", flex: "候", manual: "补"};
-    if (isWeekday) {
-      sheet.mergeCells("G3:G4");
-      sheet.getCell("G3").value = "名单来源";
-    }
-    sheet.getCell("A1").value = signinLabels[preview.input.kind];
-    sheet.getCell("A2").value = preview.input.period + " · " + group.label + " · " + (isWeekday
-      ? "排 已有安排 | 规 周期预计 | 候 弹性待确认 | 补 人工补入"
-      : "预计名单 · " + weekendGroupingLabels[preview.input.weekendGrouping ?? "start"]);
-    sheet.getCell("A3").value = "序号";
-    sheet.getCell("B3").value = "学生姓名";
-    sheet.getCell("C3").value = "学生签名";
-    preview.dates.forEach((date, i) => { sheet.getCell(4, 3 + i).value = date.slice(5).replace("-", "/"); });
-    group.members.forEach((member, index) => {
-      const row = 5 + index;
-      sheet.getCell(row, 1).value = index + 1;
-      sheet.getCell(row, 2).value = member.alias;
-      preview.dates.forEach((date, i) => {
-        if (!member.days.some(day => day.date === date)) sheet.getCell(row, 3 + i).fill = {type: "pattern", pattern: "solid", fgColor: {argb: "FFE9E9E9"}};
-      });
-      if (isWeekday) sheet.getCell(row, 7).value = preview.dates.map(date => {
-        const day = member.days.find(item => item.date === date);
-        const source = day?.sources[0];
-        return source ? sourceCodes[source] : "–";
-      }).join(" ");
-    });
-    const margins = source.pageSetup.margins;
-    sheet.pageSetup = { ...sheet.pageSetup, paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0,
-      printArea: "A1:" + last + outputRows, printTitlesRow: "1:4", horizontalCentered: source.pageSetup.horizontalCentered,
-      ...(margins && Object.values(margins).every(value => Number.isFinite(value) && value >= 0 && value <= 1.5) ? { margins } : {}) };
+export function signinPhones(preview: SigninPreview, raw: unknown): Map<string,string> {
+  if(raw===undefined)return new Map();
+  const values=scheduleObject(raw), ids=new Set(preview.groups.flatMap(group=>group.members.map(member=>member.studentId)));
+  const phones=new Map<string,string>();
+  for(const [id,value] of Object.entries(values)){
+    if(!ids.has(id)||typeof value!=="string"||!(/^[+0-9 ()\-]{0,25}$/u.test(value)) ||
+      value.trim()!==""&&!/\d{3}/.test(value.replace(/\D/g,""))) invalid("联系电话需对应本次名单，并填写有效号码。");
+    phones.set(id,value.trim());
   }
-  preview.groups.forEach((group, index) => applyTemplate(book.addWorksheet(preview.groups.length === 1 ? "周内" : group.label.replaceAll(":", ".")),
-    original.worksheets[index], group));
-  return Buffer.from(await book.xlsx.writeBuffer({useStyles: true, useSharedStrings: true}));
+  return phones;
 }
 
-export async function loadSigninTemplate(path: string): Promise<Buffer> {
-  if (extname(path).toLowerCase() !== ".xlsx" || !/^[A-Za-z]:\\/.test(path)) invalid("请选择本机 XLSX 签到表原件。");
+export async function signinWorkbook(template: Buffer, preview: SigninPreview, rawTeacher: unknown, phones: ReadonlyMap<string,string>=new Map()): Promise<Buffer> {
+  const teacher=typeof rawTeacher==="string"?rawTeacher.trim():"";
+  if(!/^[\p{L}\p{M}·]{1,24}$/u.test(teacher))invalid("请为本次签到表填写统一的负责老师姓名。");
+  templateLayout(template,true);
+  const Excel = require("./exceljs.runtime.js") as typeof import("exceljs");
+  const book = new Excel.Workbook();
+  try { await book.xlsx.load(new Uint8Array(template).buffer); }
+  catch { invalid("无法打开签到表模板，请选择本地 .xlsx 原件。"); }
+  if (book.worksheets.length !== preview.groups.length) invalid("模板工作表数量与所选签到表类型不一致。");
+  const mappedGroups=new Set<number>();
+  const edits=book.worksheets.map((sheet,index)=>{
+    if(sheet.getCell("A3").text.trim()!=="学生姓名"||sheet.getCell("B3").text.trim()!=="联系电话")
+      invalid("签到原模板需含 A3 学生姓名与 B3 联系电话。");
+    const cell=sheet.getCell("A2"), current=cell.text, field=/(负责老师[：:][ \t]*)([^\s：:]+)(?=\s|$)/gu;
+    if([...current.matchAll(field)].length!==1)invalid("原模板的负责老师位置无法唯一确认。");
+    let groupIndex=0;
+    if(preview.input.kind!=="weekday"){
+      const matches=[...current.slice(0,current.indexOf("负责老师")).matchAll(/(\d{1,2})\s*[:：﹕]\s*(\d{2})\s*[-–—－~～至]+\s*(\d{1,2})\s*[:：﹕]\s*(\d{2})/gu)];
+      if(matches.length!==1)invalid("原签到模板时段无法唯一识别，请核对第 "+(index+1)+" 张工作表。");
+      const [,startHour,startMinute,endHour,endMinute]=matches[0];
+      const start=startHour.padStart(2,"0")+":"+startMinute, end=endHour.padStart(2,"0")+":"+endMinute;
+      groupIndex=preview.input.slots.findIndex(slot=>slot.start===start&&slot.end===end);
+    }
+    if(groupIndex<0||mappedGroups.has(groupIndex))invalid("所选排课时段与原模板不一致。请核对打印时段，原件时段不会改写。");
+    mappedGroups.add(groupIndex);
+    const group=preview.groups[groupIndex], values=new Map<string,string>();
+    if(cell.value!==null&&typeof cell.value==="object"&&"richText" in cell.value)
+      invalid("负责老师字段含局部文字样式，请使用机构认可的可填写原件。");
+    values.set("A2",current.replace(field,(_value,label:string)=>label+teacher));
+    const rows:number[]=[];
+    for(let row=5;row<=sheet.rowCount;row++){
+      const name=sheet.getCell(row,1),phone=sheet.getCell(row,2);
+      if(!name.style.border||!phone.style.border||!hasTemplateCell(sheet,name.address)||!hasTemplateCell(sheet,phone.address))break;
+      for(let col=3;col<=sheet.columnCount;col++)
+        if(sheet.getCell(row,col).text.trim())invalid("模板签到区已有内容。请使用签名区为空的机构原件副本。");
+      rows.push(row);
+    }
+    if(!rows.length||group.members.length>rows.length)
+      invalid("签到模板第 "+(index+1)+" 张表只有 "+rows.length+" 个名单位置，请核对名单或更换机构认可的模板。");
+    for(const [position,row] of rows.entries()){
+      const member=group.members[position];
+      putTemplateText(sheet,values,"A"+row,member?.alias??"");
+      putTemplateText(sheet,values,"B"+row,member?phones.get(member.studentId)??"":"");
+    }
+    for(let row=rows.at(-1)!+1;row<=sheet.rowCount;row++){
+      const name=sheet.getCell(row,1),phone=sheet.getCell(row,2);
+      if(name.value!==null||phone.value!==null)invalid("签到模板名单区之外存在内容，请核对原件。");
+    }
+    return values;
+  });
+  return fillTemplate(template,edits);
+}
+
+
+export async function loadSigninTemplate(path: string, allowLegacy=false): Promise<Buffer> {
+  if (!(allowLegacy?[".xlsx",".xls"]:[".xlsx"]).includes(extname(path).toLowerCase()) || !/^[A-Za-z]:\\/.test(path)) invalid("请选择支持的本机机构模板原件。");
   const entry = await lstat(path);
   if (!entry.isFile() || entry.size > maxTemplateBytes || (await realpath(path)).toLowerCase() !== path.toLowerCase()) invalid("无法确认模板为本机独立文件。");
   const file = await open(path, "r");

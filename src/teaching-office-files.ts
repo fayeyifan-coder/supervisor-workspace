@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { lstat, link, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { Worksheet } from "exceljs";
+import type { OfficeLayout } from "./teaching-office-workbook";
 import { requireExportDestination } from "./business-export-files";
 import { planId, planObject } from "./study-plans";
 import { officeDigest, officeEdits } from "./teaching-office";
 import { OfficeArchive } from "./teaching-office-archive";
 import { officeTitles } from "./teaching-office-model";
-import { executionPlanDocx } from "./teaching-office-word";
 import { officeWorkbook,teamWorkbook } from "./teaching-office-workbook";
 import type { OfficeDocumentRecord, OfficeEdit, OfficeGenerated, OfficeItem, OfficePreview } from "./teaching-office-model";
 import { WorkspaceFault } from "./workspace-fault";
@@ -16,7 +15,7 @@ const conflict=(message:string):never=>{throw new WorkspaceFault("conflict",mess
 const stem=(value:string)=>value.replace(/[<>:"/\\|?*\x00-\x1f]/gu,"").trim().slice(0,35)||"学生";
 
 export async function publishOfficeFile(folder:string,leaf:string,data:Buffer){
- if(!/^[^<>:"/\\|?*\x00-\x1f]+\.(?:xlsx|docx)$/u.test(leaf))conflict("教学文档文件名无效。");
+ if(!/^[^<>:"/\\|?*\x00-\x1f]+\.(?:xlsx|xls|docx)$/u.test(leaf))conflict("教学文档文件名无效。");
  const checked=await realpath(folder);
  if(checked.toLowerCase()!==folder.toLowerCase()||!(await lstat(folder)).isDirectory())conflict("无法核对教学文档目录。");
  const temp=join(folder,".pending-"+randomUUID());
@@ -33,7 +32,7 @@ export async function publishOfficeFile(folder:string,leaf:string,data:Buffer){
 
 type Confirmation={record:OfficeDocumentRecord;signature:string;version:number;output?:string};
 type OfficeSession={
- preview:OfficePreview;layout?:Worksheet;template?:Buffer;parent?:string;folder?:string;
+ preview:OfficePreview;layout?:OfficeLayout;template?:Buffer;parent?:string;folder?:string;
  directories:Map<string,string>;confirmed:Map<string,Confirmation>;
 };
 
@@ -49,7 +48,7 @@ function editSignature(preview:OfficePreview,items:OfficeItem[],edits:Map<string
 export class OfficeFiles{
  private current?:OfficeSession;
  constructor(private readonly archive:OfficeArchive){}
- set(preview:OfficePreview, layout?:Worksheet,template?:Buffer){
+ set(preview:OfficePreview, layout?:OfficeLayout,template?:Buffer){
   this.current={preview,layout,template,directories:new Map(),confirmed:new Map()};
  }
  private get(token:unknown){
@@ -63,7 +62,8 @@ export class OfficeFiles{
  }
  async generate(raw:unknown,parent:string|undefined,forbidden:readonly string[]):Promise<OfficeGenerated[]>{
   const r=planObject(raw),draft=this.get(r.token),edits=officeEdits(draft.preview,r.edits);
-  const weekly=draft.preview.kind==="weekly",plan=draft.preview.kind==="plan";
+  const weekly=draft.preview.kind==="weekly";
+  if(draft.preview.kind==="plan")throw new WorkspaceFault("invalid","请选择已核验的机构原始 Word 文件。");
   const groups=weekly?(draft.preview.items.length?[draft.preview.items]:[]):draft.preview.items.map(item=>[item]);
   const amendments=r.newVersions===undefined?{}:planObject(r.newVersions);
   if(Object.keys(amendments).length>groups.length||Object.keys(amendments).some(id=>!draft.confirmed.has(id)))
@@ -97,26 +97,24 @@ export class OfficeFiles{
 
   for(const {items,item,previous,signature,index} of requests){
    const alias=weekly?items.length+" 名学生 · 周复盘":item.alias;
-   if(plan&&!item.selectedPlan){
-    rows.push({id:item.id,alias,message:"请选择执行版本并重新预览。"});continue;
-   }
    let confirmation=previous;
    if(!previous||previous.signature!==signature){
     try{
      const at=new Date().toISOString(),version=(previous?.version??0)+1;
      const base=weekly?"学生周复盘-"+item.range.from:(index+1)+"-"+stem(item.alias)+"-"+item.range.from+"-"+officeTitles[draft.preview.kind];
-     const name=base+(version>1?"-v"+version:"")+(plan?".docx":".xlsx");
-     const bytes=plan?await executionPlanDocx(item,at):weekly?await teamWorkbook(draft.layout!,items,edits):await officeWorkbook(draft.preview.kind,draft.layout!,item,edits.get(item.id),at);
+     const format=draft.layout!.format;
+     const name=base+(version>1?"-v"+version:"")+"."+format;
+     const bytes=weekly?await teamWorkbook(draft.layout!,items,edits):await officeWorkbook(draft.preview.kind,draft.layout!,item,edits.get(item.id),at);
      const record=await this.archive.save({kind:draft.preview.kind,range:item.range,templateSha256:draft.preview.templateSha256,
-      templateVersion:plan?"执行规划标准版 v1":"机构版式 v1",format:plan?"docx":"xlsx",
+      templateVersion:"机构原件定点填写",format,
       sources:items.map(row=>({studentId:row.id,digest:row.digest,reviewRevision:row.reviewRevision,planId:row.selectedPlanId,
        planRevision:row.selectedPlan?.revision})),manual:items.flatMap(row=>edits.has(row.id)?[edits.get(row.id)!]:[]),
       createdAt:at,status:"generated",previousId:previous?.record.id,displayName:name},bytes,draft.template);
      confirmation={record,signature,version};
      draft.confirmed.set(item.id,confirmation);
-    }catch{
+    }catch(error){
      rows.push({...(previous?result(previous,item.id,alias):{}),id:item.id,alias,
-      versionFailed:Boolean(previous),message:previous?"新版本未生成，原归档已保留。":"生成失败，请检查本机目录、可用空间或模板后重试。"});
+      versionFailed:Boolean(previous),message:(error instanceof WorkspaceFault?error.message:"生成失败，请检查本机目录、可用空间或模板后重试。")+(previous?" 原归档已保留。":"")});
      continue;
     }
    }

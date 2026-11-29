@@ -48,7 +48,7 @@ export interface OfficeGenerated { id: string; alias: string; path?: string; arc
 export interface OfficeWrite { token: string; edits: OfficeEdit[]; newVersions?:Record<string,string>; selectDestination?:boolean }
 
 export interface OfficeDocumentRecord {
- schema:1; id:string; kind:OfficeKind|"signin"; format:"xlsx"|"docx"; status:"generated"|"final"; previousId?:string; displayName:string;
+ schema:1; id:string; kind:OfficeKind|"signin"; format:"xlsx"|"xls"|"docx"; status:"generated"|"final"; previousId?:string; displayName:string;
  range:ReviewRange; templateVersion:string; templateSha256:string; createdAt:string; bytes:number; sha256:string; manual:OfficeEdit[]; signinChanges?:import("./signin-calendar").SigninChange[];
  sources:{studentId:string;digest:string;reviewRevision:number|null;planId?:string;planRevision?:number}[];
 }

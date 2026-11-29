@@ -19,12 +19,13 @@ async function fixtures(output){
  for(const [kind,spec] of Object.entries(specs)){
   const workbook=new Workbook(),sheet=workbook.addWorksheet('合成机构模板');
   for(let row=1;row<=spec.rows;row++){
-   sheet.getRow(row).height=24;
+   sheet.getRow(row).height=kind==="weekly"&&row>=5?70:24;
    for(let col=1;col<=spec.cols;col++){
     const cell=sheet.getCell(row,col);
+    if(kind==="weekly"&&row>=5)cell.alignment={wrapText:true};
     cell.font={name:'Microsoft YaHei',size:10};
     cell.border={bottom:{style:'thin',color:{argb:'FF889388'}}};
-    sheet.getColumn(col).width=kind==="progress"?(col===1?16:col===2?30:9):kind==="weekly"?(col===7||col===8||col===14?22:10):12;
+    sheet.getColumn(col).width=kind==="progress"?(col===1?16:col===2?30:9):kind==="weekly"?(col===7||col===8||col===14?35:22):12;
    }
   }
   for(const merge of spec.merges)sheet.mergeCells(merge);
@@ -33,7 +34,7 @@ async function fixtures(output){
    const headers={A2:'时间',B2:'学习章节',C2:'每章节用时',D2:'每章节学前正答率',E2:'每章节学后正答率',F2:'健康度',G2:'习惯评价',
     K2:'目标完成',L2:'当日整体进度完成率',M2:'学生签名',N2:'督学师签名',O2:'主管签名',A30:'问题/干预'};
    for(const [cell,text] of Object.entries(headers))sheet.getCell(cell).value=text;
-   sheet.getCell('M3').value='合成旧签名不可复制';
+   sheet.getCell('A1').value='合成固定周进度表';
   }
   const file=join(output,'合成版式-'+kind+'.xlsx');await workbook.xlsx.writeFile(file);locations[kind]=file;
  }
@@ -101,10 +102,11 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
   assert(file.path,file.message);
   return file.path;
  }
- const month=monthRanges(today.slice(0,7)), range={from:month[0].from,to:month.at(-1).to};
+ const month=monthRanges('2027-02'), range={from:month[0].from,to:month.at(-1).to};
  const parent=await generate('parent',range);
  const team=await generate('weekly',week);
- const plan=await generate('plan',week,{plans:{[first.id]:{planId,revision:1}}});
+ const plan=await api('prepareOffice',{kind:'plan',source:'live',range:week,studentIds:[first.id],plans:{[first.id]:{planId,revision:1}}});
+ assert.equal(plan.code,'invalid');
  await click('文档归档与备份','.teaching-office button');
  await wait(()=>ui('document.querySelector(".teaching-office").innerText.includes("独立备份文档")'));
  await wait(()=>ui('document.querySelector(".teaching-office").innerText.includes("摘要一致")'));
@@ -113,7 +115,7 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  const backup=ok(await api('officeBackup'));
  assert(backup.files>=46);
  await picker(backup.path);
- assert.equal(ok(await api('officeRestore')).records,23);
+ assert.equal(ok(await api('officeRestore')).records,22);
  await picker(output);
  const afterBytes=await readFile(ok(await api('exportProtection')).location), after=validateProtection(afterBytes);
  assert.deepEqual(after.images,before.images);
@@ -122,8 +124,8 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  const restored=await native.restore(isolated,afterBytes);
  assert((await native.inspect(isolated,restored.profileName,2,16)).bytes.equals(afterBytes));
  const evidence={students:20,previewMs,generationMs,steps:['教学办公','选择本机模板并预览','确认批量生成','选择仓库外目标文件夹'],
-  records:23,templates:3,businessDataUnchanged:true,firstBackupIndependentlyRestored:true,archivesBackup:backup.path,
-  officeSamples:[withFacts.path,parent,team,plan],syntheticTemplates:Object.values(paths)};
+  records:22,templates:3,businessDataUnchanged:true,firstBackupIndependentlyRestored:true,archivesBackup:backup.path,
+  officeSamples:[withFacts.path,parent,team],syntheticTemplates:Object.values(paths)};
  await writeFile(join(output,'office-batch-timing.json'),JSON.stringify(evidence,null,2));
  return evidence;
 };

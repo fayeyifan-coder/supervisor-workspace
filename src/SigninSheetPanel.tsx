@@ -16,6 +16,8 @@ export function SigninSheetPanel({ api, students, studentId, day, archive }: {
   const [result, setResult] = useState<{ preview: SigninPreview; key: string }>();
   const [edits, setEdits] = useState<SigninChange[]>([]);
   const [adding, setAdding] = useState<Record<number, string>>({});
+  const [phones, setPhones] = useState<Record<string, string>>({});
+  const [teacher,setTeacher] = useState(()=>localStorage.getItem("signin-responsible-teacher")??"");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error: boolean }>();
   const inFlight = useRef(false);
@@ -25,7 +27,7 @@ export function SigninSheetPanel({ api, students, studentId, day, archive }: {
   const selected = period || (kind === "weekday" ? day : (day || today).slice(0, 7));
   const visible = result?.preview.input.studentId === (studentId || undefined) && result?.preview.input.period === selected ? result : undefined;
   const preview = visible?.preview;
-  function invalidate() { setResult(undefined); setEdits([]); setAdding({}); setNotice(undefined); }
+  function invalidate() { setResult(undefined); setEdits([]); setAdding({}); setPhones({}); setNotice(undefined); }
   function mark(change: SigninChange) {
     setEdits(previous => [...previous.filter(row => row.group !== change.group || row.date !== change.date || row.studentId !== change.studentId), change]);
   }
@@ -40,11 +42,17 @@ export function SigninSheetPanel({ api, students, studentId, day, archive }: {
         if (!response.ok) setNotice({ message: response.message, error: true });
         else setResult(response.value);
       } else if (visible) {
-        const response = await api.exportSignin({input: visible.preview.input, key: visible.key, changes: edits,...(archive?{archive}:{})});
+        const marked = new Map<string, boolean>();
+        visible.preview.groups.forEach((group, index) => group.members.forEach(member =>
+          member.days.forEach(day => marked.set([index,member.studentId,day.date].join("/"),true))));
+        for(const edit of edits)marked.set([edit.group,edit.studentId,edit.date].join("/"),edit.include);
+        const included = new Set([...marked].filter(([,value])=>value).map(([key])=>key.split("/")[1]));
+        const contacts = Object.fromEntries(Object.entries(phones).filter(([id])=>included.has(id)));
+        const response = await api.exportSignin({input: visible.preview.input, key: visible.key, changes: edits,teacher,phones:contacts,...(archive?{archive}:{})});
         if (!response.ok) setNotice({ message: response.message, error: true });
         else if(response.value?.archiveWarning)setNotice({error:true,message:response.value.archiveWarning+" "+response.value.location});
         else if (response.value) setNotice({ error: false, message:
-          `已保存 ${response.value.names} 行名单、${response.value.slots} 个预计签名位置。文件位于 ${response.value.location}` });
+          `已保存 ${response.value.names} 行名单。原签名栏保持不变。文件位于 ${response.value.location}` });
       }
     } catch {
       setNotice({message: "无法完成签到表操作。请先核对目标文件，再重试。", error: true});
@@ -53,10 +61,10 @@ export function SigninSheetPanel({ api, students, studentId, day, archive }: {
 
   return <section className="panel signin-panel" aria-label="签到表">
     <div className="schedule-form-heading"><h2>签到表</h2>
-      <button type="button" className="secondary" aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}>
+      <button type="button" className="secondary" aria-expanded={open} disabled={busy} onClick={() => {if(!open)setTeacher(localStorage.getItem("signin-responsible-teacher")??"");setOpen(!open);}}>
         {open ? "收起签到表" : "生成签到表"}</button>
     </div>
-    {open && <div data-profile-switch-draft={edits.length || busy ? "" : undefined}>
+    {open && <div data-profile-switch-draft={edits.length || Object.values(phones).some(Boolean) || busy ? "" : undefined}>
       <fieldset className="schedule-fields" disabled={busy}>
         <label>签到表类型<select value={kind} onChange={event => { setKind(event.target.value as SigninKind); setPeriod(""); invalidate(); }}>
           {Object.entries(signinLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -80,7 +88,12 @@ export function SigninSheetPanel({ api, students, studentId, day, archive }: {
         </div>)}</fieldset>}
       <p className="muted">{kind === "weekday"
         ? "弹性候选只预留签名位置，预约和考勤由各自记录确认。"
-        : "按覆盖时段可把一段到课列入所有与之重叠的打印时段。"} 名单调整仅用于本次打印，签名栏留空。</p>
+        : "按覆盖时段可把一段到课列入所有与之重叠的打印时段。"} 原件中的日期、时段、签名栏和版式会原样保留。请选择与打印周期相符、签名区为空的模板。电话只用于本次打印，未填写时留空。</p>
+      <label>负责老师<input data-signin-teacher type="text" maxLength={24} disabled={busy} value={teacher} onChange={event=>{
+        const value=event.target.value;
+        setTeacher(value);
+        localStorage.setItem("signin-responsible-teacher",value);
+      }} /></label>
       <button type="button" className="secondary" disabled={busy} onClick={() => void operate("preview")}>预览预计签到名单</button>
       {preview && <div className="signin-preview">
         {preview.warnings.length > 0 && <details><summary>有 {preview.warnings.length} 条安排需人工核对</summary><ul>
@@ -92,8 +105,10 @@ export function SigninSheetPanel({ api, students, studentId, day, archive }: {
             <h3>{group.label}</h3>
             <div className="signin-table" tabIndex={0} aria-label={group.label + "签名名单"}>
               <table>
-                <thead><tr><th scope="col">学生</th>{preview.dates.map(date => <th scope="col" key={date}>{date.slice(5)}</th>)}</tr></thead>
+                <thead><tr><th scope="col">学生</th><th scope="col">联系电话</th>{preview.dates.map(date => <th scope="col" key={date}>{date.slice(5)}</th>)}</tr></thead>
                 <tbody>{ids.map(id => <tr key={id}><th scope="row">{aliases.get(id) ?? "待核对学生"}</th>
+                  <td><input type="tel" inputMode="tel" maxLength={25} disabled={busy} aria-label={(aliases.get(id) ?? "")+" 联系电话"}
+                    value={phones[id]??""} onChange={event=>setPhones(previous=>({...previous,[id]:event.target.value}))}/></td>
                   {preview.dates.map(date => {
                     const sources = group.members.find(member => member.studentId === id)?.days.find(day => day.date === date)?.sources;
                     const checked = selection.find(row => row.studentId === id && row.date === date)?.include ?? Boolean(sources);
@@ -118,7 +133,7 @@ export function SigninSheetPanel({ api, students, studentId, day, archive }: {
             </div>
           </section>;
         })}
-        <button type="button" className="primary" disabled={busy} onClick={() => void operate("export")}>选择模板并导出 XLSX</button>
+        <button type="button" className="primary" disabled={busy||!teacher.trim()} onClick={() => void operate("export")}>选择模板并导出 XLSX</button>
       </div>}
       {notice && <p className={"notice " + (notice.error ? "failure" : "success")} role={notice.error ? "alert" : "status"}>{notice.message}</p>}
     </div>}

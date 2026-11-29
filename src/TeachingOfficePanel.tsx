@@ -16,7 +16,6 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
  const [kind,setKind]=useState<OfficeKind>("progress"),[month,setMonth]=useState(shanghaiParts(Date.now()).date.slice(0,7));
  const [scope,setScope]=useState("active"),[ids,setIds]=useState<string[]>([]),[source,setSource]=useState<OfficeSource>("prefer-confirmed");
  const [preview,setPreview]=useState<OfficePreview>(),[edits,setEdits]=useState<Record<string,OfficeEdit>>({});
- const [planChoices,setPlanChoices]=useState<NonNullable<import("./teaching-office-model").OfficeInput["plans"]>>({});
  const [revisions,setRevisions]=useState<Record<string,number>>({});
  const [versions,setVersions]=useState<Record<string,string>>({});
  const [outcomes,setOutcomes]=useState<OfficeGenerated[]>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
@@ -62,7 +61,7 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
   try{
    if(kind==="parent"&&!month){setNotice("请选择自然月。");return;}
    const selectedRange=kind==="parent"?{from:month+"-01",to:shiftDate(shiftDate(month+"-01",32).slice(0,7)+"-01",-1)}:range;
-   const r=await api.prepareOffice({kind,range:selectedRange,source,studentIds:scope==="active"?null:ids,revisions,plans:planChoices});
+   const r=await api.prepareOffice({kind,range:selectedRange,source,studentIds:scope==="active"?null:ids,revisions});
    if(!r.ok){setNotice(r.message);return;}
    if(!r.value)return;
    setPreview(r.value);setEdits({});setVersions({});setOutcomes(undefined);setActive(r.value.items[0]?.id);setMetric(old=>({...old,factId:"",value:"",source:""}));
@@ -131,8 +130,9 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
     </>}
     {kind!=="plan"&&<label>学习事实来源<select value={source} onChange={e=>setSource(e.target.value as OfficeSource)}><option value="prefer-confirmed">优先已确认复盘</option><option value="confirmed">仅使用已确认复盘</option><option value="live">实时事实</option></select></label>}
    </fieldset>
-   {kind==="parent"&&<p className="muted">机构旧 XLS 请在 Excel 或 WPS 中另存为本机 XLSX 副本，保留原件。</p>}
-   <button className="primary" type="submit" disabled={busy}>{kind==="plan"?"查看执行版本":"选择本机模板并预览"}</button>
+   {kind==="parent"&&<p className="muted">XLS 原件通过本机 Microsoft Excel 原样填写和保存。需要本机可用的 Excel。</p>}
+   {kind==="plan"&&<p role="status">暂无已核验的机构 Word 定点填写模板。可在学习规划中查看并导出原件。</p>}
+   <button className="primary" type="submit" disabled={busy||kind==="plan"}>选择本机模板并预览</button>
   </form>
   {preview&&<section className="panel">
    <header className="schedule-form-heading"><h2>逐份核对</h2><span>{preview.items.length} 份可生成 · {preview.skipped.length} 份待补</span></header>
@@ -148,23 +148,20 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
     {confirmed?.archiveId&&<div className="notice pending"><p>{generated?(confirmed.path?"已确认归档并输出。":"已确认归档，外部输出待重试。"):"正在编辑新版本，先前归档保留。"}</p>
      {generated&&preview.kind!=="plan"&&<button type="button" className="secondary" disabled={busy} onClick={()=>setVersions(v=>({...v,[unit(item.id)]:confirmed.archiveId!}))}>修改并创建新版本</button>}
     </div>}
-    {item.planChoices&&<><label>执行版本<select disabled={busy} value={planChoices[item.id]?planChoices[item.id].planId+"/"+planChoices[item.id].revision:""} onChange={e=>{
-     const [planId,revision]=e.target.value.split("/");const next={...planChoices};if(planId)next[item.id]={planId,revision:Number(revision)};else delete next[item.id];setPlanChoices(next);
-    }}><option value="">请选择</option>{item.planChoices.map(row=><option key={row.planId+"/"+row.revision} value={row.planId+"/"+row.revision}>{row.title} · 第 {row.revision} 版 · {row.effectiveOn}</option>)}</select></label>
-    <button disabled={busy} type="button" onClick={()=>void prepare()}>应用所选执行版本</button><p>{item.selectedPlan?"已选第 "+item.selectedPlan.revision+" 版，可生成标准 Word 文件。":"请应用一个已保存的执行版本。机构原件仍在学习规划中。"}</p></>}
     {item.outdated&&<p className="notice pending">这份已确认复盘与实时事实有差异。请核对后选择来源。</p>}
     {item.confirmedRevisions.length>1&&<label>下次预览使用的确认版本<select disabled={busy} value={revisions[item.id]??item.reviewRevision??""} onChange={e=>{const next={...revisions};if(e.target.value)next[item.id]=Number(e.target.value);else delete next[item.id];setRevisions(next);}}>
      <option value="">最新确认版</option>{item.confirmedRevisions.map(r=><option key={r} value={r}>第 {r} 版</option>)}</select></label>}
-    {item.planChoices?null:item.facts.length===0?<p>当前范围尚未登记学习事实。</p>:<div className="office-table-scroll"><table className="office-facts"><thead><tr><th>日期</th><th>章节与知识点</th><th>章节用时</th><th>教学完成</th><th>观察与干预</th></tr></thead>
+    {item.facts.length===0?<p>当前范围尚未登记学习事实。</p>:<div className="office-table-scroll"><table className="office-facts"><thead><tr><th>日期</th><th>章节与知识点</th><th>章节用时</th><th>教学完成</th><th>观察与干预</th></tr></thead>
      <tbody>{item.facts.map(row=><tr key={row.id}><td>{row.date}</td><td>{[row.subject,row.content,row.topic].filter(Boolean).join(" · ")}</td><td>{row.minutes===null?"未登记":row.minutes+" 分钟"}</td><td>{row.completion}</td><td>{[row.tags.join("、"),row.issue,row.intervention].filter(Boolean).join(" · ")||"未登记"}</td></tr>)}</tbody></table></div>}
     {item.weeks&&<details open><summary>自然月周次映射</summary><ul>{item.weeks.map((week,index)=><li key={week.range.from}>第 {index+1} 周 · {week.range.from} 至 {week.range.to} · {week.learning.length} 条学习记录 · {week.contacts.length} 条已登记跟进</li>)}</ul></details>}
     {item.checks.length>0&&<p>检测与成绩 · {item.checks.join("；")}</p>}
-    {!item.planChoices&&<fieldset className="schedule-fields" disabled={busy||generated}>
+    <fieldset className="schedule-fields" disabled={busy||generated}>
      <legend>人工校对</legend>
+     <p className="muted">只将原模板已有栏目写入打印件，其余校对及来源保存在本机归档。</p>
      <label>评价<textarea data-office-evaluation rows={2} maxLength={4000} value={draft.evaluation} onChange={e=>patch({evaluation:e.target.value})}/></label>
      <label>问题与干预<textarea rows={2} maxLength={4000} value={draft.issues} onChange={e=>patch({issues:e.target.value})}/></label>
      <label>{item.weeks?"居家建议与下月计划":"下周学习目标与计划"}<textarea rows={2} maxLength={4000} value={draft.next} onChange={e=>patch({next:e.target.value})}/></label>
-    </fieldset>}
+    </fieldset>
     {item.weeks&&<div><label>待发送家长反馈初稿<textarea disabled={busy||generated} maxLength={500} rows={3} value={draft.feedback??""} onChange={e=>patch({feedback:e.target.value})}/></label>
      <button type="button" className="secondary" disabled={!draft.feedback?.trim()} onClick={async()=>{try{const r=await api.copyOfficeFeedback(draft.feedback??"");setNotice(r.ok?"已复制初稿。正式沟通事项请在原记录中登记。":r.message);}catch{setNotice("无法复制。");}}}>复制反馈初稿</button></div>}
     {item.facts.length>0&&preview.kind==="progress"&&<details><summary>手填真实指标</summary>

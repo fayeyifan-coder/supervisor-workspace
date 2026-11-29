@@ -19,7 +19,7 @@ test("Shanghai weekday and four/five weekend calendar dates include cross-year w
   assert.deepEqual(signinDates("sunday", "2027-19"), []);
 });
 
-test("three synthetic templates produce locally readable A4 sheets with correct days and entirely blank signatures", async () => {
+test("three synthetic templates retain the original sheet and change only identities, contacts and teacher", async () => {
   const students = [{id: randomUUID(), alias: "=合成中文学生"}, {id: randomUUID(), alias: "合成可调整"}];
   for (const [kind, period] of [["weekday", "2025-01-01"], ["saturday", "2027-01"], ["sunday", "2027-02"], ["sunday", "2027-01"]]) {
     const dates = signinDates(kind, period), date = dates[0];
@@ -29,7 +29,7 @@ test("three synthetic templates produce locally readable A4 sheets with correct 
     assert.equal(preview.groups[0].members[0].days.length, 1);
     assert.equal(preview.warnings.length, 1);
     adjustSigninPlan(preview, students, [{group: 0, studentId: students[1].id, date: dates.at(-1), include: true}]);
-    const template = await fakeSigninTemplate(kind), result = await signinWorkbook(template, preview);
+    const template = await fakeSigninTemplate(kind), result = await signinWorkbook(template, preview,"合成负责",new Map([[students[0].id,"010 12345678"]]));
     const check = new Excel.Workbook();
     await check.xlsx.load(result);
     const first = check.worksheets[0];
@@ -37,13 +37,19 @@ test("three synthetic templates produce locally readable A4 sheets with correct 
     assert.equal(first.pageSetup.paperSize, 9);
     assert.equal(first.pageSetup.orientation, "portrait");
     assert.equal(first.pageSetup.printTitlesRow, "1:4");
-    assert.equal(first.getCell(4, 2 + dates.length).value, dates.at(-1).slice(5).replace("-", "/"));
-    assert.equal(first.getCell("B5").value, students[0].alias);
-    assert.equal(first.getCell("B6").value, students[1].alias);
+    assert.equal(first.getCell('C4').value,"原日期3");
+    assert.equal(first.getCell("A5").value, students[0].alias);
+    assert.equal(first.getCell("A6").value, students[1].alias);
+    assert.equal(first.getCell("B5").value,"010 12345678");
+    assert.equal(first.getCell("B6").value,null);
+    assert.match(first.getCell("A2").value,/^固定时段 (?:8：00--10：00 )?   负责老师： 合成负责    固定电话： 0100$/);
+    await require('./template-diff.cjs').assertLayout(template,result,Array.from({length:check.worksheets.length},()=>new Set(["A2",...Array.from({length:26},(_,i)=>["A"+(i+5),"B"+(i+5)]).flat()])));
+    const zip=await require('jszip').loadAsync(result);
+    assert.doesNotMatch(await zip.file('xl/sharedStrings.xml').async('string'),/合成旧名单|01000000000|合成旧教师/);
     for (const sheet of check.worksheets) {
-      assert.doesNotMatch(JSON.stringify({values: sheet.getSheetValues(), header: sheet.headerFooter}), /must not be copied/);
+      assert.equal(sheet.headerFooter.oddHeader,"合成原固定页眉");
       for (let row = 5; row <= 30; row++) {
-        for (let column = 3; column <= (kind === "weekday" ? 6 : 2 + dates.length); column++) assert.equal(sheet.getCell(row, column).value, null);
+        for (let column = 3; column <= sheet.columnCount; column++) assert.equal(sheet.getCell(row, column).value, null);
       }
     }
   }
@@ -59,7 +65,7 @@ test("real local output never overwrites and identical synthetic template cannot
   assert.deepEqual(await loadSigninTemplate(output), template);
   await assert.rejects(() => writeSigninFile(output, Buffer.from("different"), preview, []), {code: "conflict"});
   assert.deepEqual(await readFile(output), template);
-  await assert.rejects(() => signinWorkbook(Buffer.alloc(40), preview), {code: "invalid"});
+  await assert.rejects(() => signinWorkbook(Buffer.alloc(40), preview,"合成负责"), {code: "invalid"});
 });
 
 test("v8 synthetic backup restores natively to v10 and a new v10 backup preserves all legacy and new schedule rows", async t => {
@@ -148,12 +154,12 @@ test("weekday preview defaults to unconfirmed flexible candidates, combines sour
   adjustSigninPlan(preview,m1.students(),[{group:0,studentId:manual.id,date,include:true}]);
   assert.deepEqual(byStudent(manual.id).days,[{date,sources:["manual"]}]);
   const workbook = new Excel.Workbook();
-  await workbook.xlsx.load(await signinWorkbook(await fakeSigninTemplate("weekday"),preview));
+  await workbook.xlsx.load(await signinWorkbook(await fakeSigninTemplate("weekday"),preview,"合成负责"));
   const sheet = workbook.worksheets[0];
-  assert.equal(sheet.getCell("G3").value, "名单来源");
-  for (const [student, code] of [[combined,"规"],[flexOnly,"候"],[manual,"补"]]) {
+  assert.equal(sheet.getCell("C3").value, "原签名区");
+  for (const student of [combined,flexOnly,manual]) {
     const item = preview.groups[0].members.findIndex(row=>row.studentId===student.id) + 5;
-    assert.equal(sheet.getCell(item,7).value.split(" ")[0],code);
+    assert.equal(sheet.getCell(item,1).value,student.alias);
     for (const column of [3,4,5,6]) assert.equal(sheet.getCell(item,column).value,null);
   }
   assert.deepEqual(operations.listAttendancePlans(shanghaiMinute(date,"00:00"),shanghaiMinute("2030-01-02","00:00")),before);
@@ -172,11 +178,25 @@ test("both weekend grouping options cover exact boundaries and month ends with b
       assert.deepEqual(preview.groups[1].members.flatMap(member=>member.days.map(day=>day.date)),grouping==="coverage" ? dates : dates.slice(1));
       assert.equal(preview.groups[2].members.length,0);
       const workbook=new Excel.Workbook();
-      await workbook.xlsx.load(await signinWorkbook(await fakeSigninTemplate("saturday"),preview));
-      assert.equal(workbook.worksheets[0].getCell("B5").value,student.alias);
+      await workbook.xlsx.load(await signinWorkbook(await fakeSigninTemplate("saturday"),preview,"合成负责"));
+      assert.equal(workbook.worksheets[0].getCell("A5").value,student.alias);
       for (const sheet of workbook.worksheets) {
         for (let col=3;col<3+preview.dates.length;col++) assert.equal(sheet.getCell(5,col).value,null);
       }
     }
   }
+});
+
+test("fixed weekend sheet order uses its header time and refuses ambiguous or overfull rosters", async () => {
+  const slots=defaultSigninSlots();
+  const make=i=>({studentId:randomUUID(),alias:["合成甲","合成乙","合成丙","合成丁"][i],days:[]});
+  const groups=slots.map((s,i)=>({label:s.start,members:[make(i)]}));
+  const preview={input:{kind:"sunday",period:"2027-01",slots},groups,dates:[],warnings:[]};
+  const input=await fakeSigninTemplate("sunday"), result=await signinWorkbook(input,preview,"合成负责");
+  const check=new Excel.Workbook();await check.xlsx.load(result);
+  assert.deepEqual(check.worksheets.map(sheet=>sheet.getCell("A5").value),["合成甲","合成丙","合成乙","合成丁"]);
+  await assert.rejects(signinWorkbook(input,preview,""),/负责老师/);
+  await assert.rejects(signinWorkbook(input,{...preview,input:{...preview.input,slots:slots.slice(1)}},"合成负责"),/时段与原模板不一致/);
+  groups[0].members=Array.from({length:27},()=>make(0));
+  await assert.rejects(signinWorkbook(input,preview,"合成负责"),/26 个名单位置/);
 });

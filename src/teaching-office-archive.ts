@@ -11,7 +11,7 @@ const fail=(message:string):never=>{throw new WorkspaceFault("invalid",message);
 const notFound=(error:unknown)=>(error as NodeJS.ErrnoException).code==="ENOENT";
 const hash=/^[a-f0-9]{64}$/;
 const directoryId=/^doc-[0-9a-f-]{36}$/;
-const templateName=/^template-[a-f0-9]{64}\.xlsx$/;
+const templateName=/^template-([a-f0-9]{64})\.(?:xlsx|xls)$/;
 const maxFile=24*1024*1024, maxJson=2*1024*1024;
 const equalPath=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
 
@@ -41,6 +41,7 @@ const encode=(value:unknown)=>Buffer.from(JSON.stringify(value,null,2)+"\n","utf
 const decode=<T>(bytes:Buffer)=>JSON.parse(bytes.toString("utf8")) as T;
 const docDir=(id:string)=>"doc-"+planId(id);
 const filename=(r:OfficeDocumentRecord)=>"document."+r.format;
+const templateFile=(r:OfficeDocumentRecord)=>"template-"+r.templateSha256+"."+r.format;
 type BackupFile={path:string;bytes:number;sha256:string};
 const manifestName="office-backup.json",completeName="office-backup.complete";
 const marker=(manifest:Buffer)=>Buffer.from("sw-office-documents-v1\n"+officeDigest(manifest)+"\n");
@@ -48,7 +49,7 @@ type Backup={format:"sw-office-documents-v1";createdAt:string;files:BackupFile[]
 
 function checkMetadata(r:OfficeDocumentRecord,id:string) {
  if(!r||r.schema!==1||r.id!==id||!["generated","final"].includes(r.status)||
-  !["progress","parent","weekly","plan","signin"].includes(r.kind)||r.format!==(r.kind==="plan"?"docx":"xlsx")||
+  !["progress","parent","weekly","plan","signin"].includes(r.kind)||!(r.kind==="plan"?r.format==="docx":r.format==="xlsx"||r.kind==="parent"&&r.format==="xls")||
   !hash.test(r.sha256)||!hash.test(r.templateSha256)||!Number.isSafeInteger(r.bytes)||r.bytes<=0||r.bytes>maxFile||
   typeof r.displayName!=="string"||r.displayName.length>250||typeof r.createdAt!=="string"||!Number.isFinite(Date.parse(r.createdAt))||
   !Array.isArray(r.manual)||!r.range||typeof r.range.from!=="string"||typeof r.range.to!=="string"||
@@ -121,9 +122,9 @@ async function inspectBackup(parent:string,expected?:Buffer){
  for(const item of manifest.files){
   if(!item||typeof item.path!=="string"||!hash.test(item.sha256)||!Number.isSafeInteger(item.bytes)||item.bytes<=0||item.bytes>maxFile||files.has(item.path))
    fail("文档备份条目无效。");
-  const [,folder,leaf]=/^(doc-[0-9a-f-]{36})\/(record\.json|document\.(?:xlsx|docx))$/.exec(item.path)??[];
+  const [,folder,leaf]=/^(doc-[0-9a-f-]{36})\/(record\.json|document\.(?:xlsx|xls|docx))$/.exec(item.path)??[];
   if(folder){planId(folder.slice(4));await directory(join(parent,folder));}
-  else if(!templateName.test(item.path)||item.sha256!==item.path.slice(9,-5))fail("文档备份包含无效的模板或路径。");
+  else if(templateName.exec(item.path)?.[1]!==item.sha256)fail("文档备份包含无效的模板或路径。");
   const data=await verify(item.path,item);
   if(leaf==="record.json"){const id=folder.slice(4);records.set(id,checkMetadata(decode(data),id));}
   files.set(item.path,item);
@@ -133,7 +134,7 @@ async function inspectBackup(parent:string,expected?:Buffer){
   const item=files.get(docDir(r.id)+"/"+filename(r));
   if(!item||item.sha256!==r.sha256||item.bytes!==r.bytes)fail("备份缺少匹配的文档。");
   if(r.kind!=="plan"){
-   const template="template-"+r.templateSha256+".xlsx";
+   const template=templateFile(r);
    if(!files.has(template))fail("备份缺少匹配的历史模板。");
    templates.add(template);
   }
@@ -170,7 +171,7 @@ export class OfficeArchive {
   if(template){
    const digest=officeDigest(template);
    if(digest!==r.templateSha256)fail("模板身份与预览不同。");
-   const path=join(this.root,"template-"+digest+".xlsx");
+   const path=join(this.root,templateFile(r));
    await installFile(path,template);
   }
   const staging=join(this.root,".pending-"+id);
@@ -225,12 +226,11 @@ export class OfficeArchive {
    const folder=docDir(r.id);await mkdir(join(out,folder));
    await add(folder+"/record.json",await read(join(this.doc(r.id),"record.json"),maxJson));
    await add(folder+"/"+filename(r),(await this.checkedFile(r)).data);
-   if(r.kind!=="plan")templates.add(r.templateSha256);
+   if(r.kind!=="plan")templates.add(templateFile(r));
   }
-  for(const digest of templates){
-   const name="template-"+digest+".xlsx";
+  for(const name of templates){
    const bytes=await read(join(this.root,name));
-   if(officeDigest(bytes)!==digest)fail("备份遇到模板摘要不一致。");
+   if(officeDigest(bytes)!==templateName.exec(name)?.[1])fail("备份遇到模板摘要不一致。");
    await add(name,bytes);
   }
   const manifest=encode({format:"sw-office-documents-v1",createdAt:new Date().toISOString(),files,excludedPending:listing.unfinished} satisfies Backup);

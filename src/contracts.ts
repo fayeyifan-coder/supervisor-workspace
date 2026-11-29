@@ -212,7 +212,7 @@ export interface WorkspaceApi {
   studyPlanSource(studentId:string,id:string): Promise<Result<{metadata: import("./study-plan-model").PlanSource;cells:import("./study-plan-model").PlanSourceCell[]}>>;
   exportStudyPlanSource(studentId:string,id:string): Promise<Result<string|null>>;
   previewSignin(input: import("./signin-calendar").SigninInput): Promise<Result<{preview: import("./signin-calendar").SigninPreview; key: string}>>;
-  exportSignin(input: {input: import("./signin-calendar").SigninInput; key: string; changes: import("./signin-calendar").SigninChange[]; archive?:boolean}): Promise<Result<import("./signin-calendar").SigninResult | null>>;
+  exportSignin(input: {input: import("./signin-calendar").SigninInput; key: string; changes: import("./signin-calendar").SigninChange[]; archive?:boolean; teacher: string; phones?: Record<string,string>}): Promise<Result<import("./signin-calendar").SigninResult | null>>;
   prepareBusinessExport(input: {includeSourceText: boolean}): Promise<Result<import("./business-export").BusinessExportPreview>>;
   writeBusinessExport(token: string): Promise<Result<import("./business-export").BusinessExportResult | null>>;
   cancelBusinessExport(token: string): Promise<Result<null>>;

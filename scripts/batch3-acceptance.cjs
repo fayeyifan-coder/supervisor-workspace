@@ -92,17 +92,18 @@ module.exports = async function verifyBatch3({ main, ui, api, ok, wait, click, p
       await click("预览预计签到名单");
       await wait(() => ui('document.querySelectorAll(".signin-table tbody tr").length===20'), "render print roster");
       await profileShot("signin-roster-preview.png");
+      await ui('(()=>{const f=document.querySelector("[data-signin-teacher]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(f,"合成负责");f.dispatchEvent(new Event("input",{bubbles:true}));return true})()');
       await click("选择模板并导出 XLSX");
       await wait(() => ui('document.querySelector(".signin-panel [role=status]")?.textContent.includes("已保存 20 行名单")'), "renderer saved workbook");
     } else {
-      saved = ok(await api("exportSignin", {input, key, changes:[]}));
+      saved = ok(await api("exportSignin", {input, key, changes:[], teacher:"合成负责"}));
       assert.equal(saved.names, 40);
     }
     const book = new Excel.Workbook();
     await book.xlsx.load(await readFile(destination));
     assert.equal(book.worksheets.length, preview.groups.length);
     assert.equal(book.worksheets[0].getCell("C5").value, null);
-    assert.equal(book.worksheets[0].getCell("B5").value, students[0].alias);
+    assert.equal(book.worksheets[0].getCell("A5").value, students[0].alias);
     samples.push({kind, path:destination, dates:preview.dates.length, worksheets:book.worksheets.length});
   }
   await reopen(); await setClock(clock);
