@@ -20,6 +20,8 @@ import { parseIntake } from "./intake-format";
 import { worklogProtection } from "./worklog";
 
 import { operationsProtection, operationsProtectionFor, verifyOperationsStudentLinks, type OperationsLayout } from "./operations-schema";
+import { groupTables } from "./attendance-group-schema";
+import { sopTables, verifySopStructure } from "./sop-schema";
 
 const fourLayouts = [m1Protection, worklogProtection, growthProtection, intakeProtection] as const;
 const fiveLayouts = [...fourLayouts, operationsProtection] as const;
@@ -253,6 +255,13 @@ function summary(dbs: DatabaseSync[], manifest: Omit<Manifest, "databases">): Pr
   if(m1Version>=16){
     verifyReviewSnapshots(m1);
     if(manifest.m1UpgradedFrom&&(manifest.m1SourceVersion??1)<16&&count(m1,reviewSchema[0]))reject("升级新增的复盘表必须为空。");
+  }
+  if (m1Version >= 17) {
+    verifySopStructure(m1);
+    if (manifest.m1UpgradedFrom && (manifest.m1SourceVersion ?? 1) < 17 &&
+        (sopTables.some(table => count(m1,table)) || !operations || groupTables.some(table => count(operations,table)))) {
+      reject("升级新增的督学工作流和日期分组表必须为空。");
+    }
   }
   if (manifest.m1UpgradedFrom && (m1Version === 2 || manifest.m1SourceVersion === 1) &&
       (count(m1, "student_edits") !== 0 || count(m1, "student_edit_pending") !== 0)) {

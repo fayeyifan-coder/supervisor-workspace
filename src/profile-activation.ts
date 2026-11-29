@@ -153,7 +153,8 @@ export function isParentFollowUpProfile(name: string): boolean {
   return /^sw-parent-[a-z0-9-]+$/.test(name);
 }
 
-export function studentServicesVersion(name: string): 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | undefined {
+export function studentServicesVersion(name: string): Exclude<M1Version, 1 | 2 | 3> | undefined {
+  if (/^sw-services-v17-[a-z0-9-]+$/.test(name)) return 17;
   if (/^sw-services-v16-[a-z0-9-]+$/.test(name)) return 16;
   if (/^sw-services-v15-[a-z0-9-]+$/.test(name)) return 15;
   if (/^sw-services-v14-[a-z0-9-]+$/.test(name)) return 14;

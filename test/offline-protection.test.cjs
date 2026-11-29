@@ -958,3 +958,90 @@ test("a historical four-store executable cannot reach the nested five-store owne
   assert.equal(checkOriginalProtectionMode(legacy, 1), false);
   assert.throws(() => checkOriginalProtectionMode(five, 1), /无法使用四库模式/);
 });
+
+function batch7Tables(bytes) {
+  const archive = validateProtection(bytes);
+  return archive.images.map(image => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.deserialize(image);
+      const tables = db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
+      return new Map(tables.map(({name,sql}) => {
+        const columns = db.prepare("PRAGMA table_info(" + name + ")").all().map(col => col.name);
+        const rows = db.prepare("SELECT * FROM " + name + " ORDER BY " + columns.join(","));
+        rows.setReadBigInts(true);
+        return [name, {sql, columns, rows: rows.all()}];
+      }));
+    } finally { db.close(); }
+  });
+}
+
+test("Batch 7 foundation migrates all 36 old tables to one isolated v17 / operations v4 layout", async t => {
+  const f = populated(t);
+  const v1ops = OperationsDatabase.open(f.dir,f.m1,true);
+  t.after(() => v1ops.close());
+  const v1 = captureProtection([...f.stores,v1ops],"0.6.0",2);
+  const source = await io.restore(f.dir,prepareProtectionRestore(v1,2,16),true);
+  const data = join(source.location,"data");
+  const old = openStores(data,t,16);
+  const ops = OperationsDatabase.open(data,old.m1);
+  t.after(() => ops.close());
+  const { mondayOf, shanghaiParts, shiftDate, shanghaiMinute } = require("../build/schedule-calendar.js");
+  const date = shiftDate(mondayOf(shanghaiParts(Date.now()).date), 8);
+  const plan = ops.saveAttendancePlan({id:randomUUID(),studentId:f.studentId,requestId:randomUUID(),expectedRevision:0,
+    startAt:shanghaiMinute(date,"16:00"),endAt:shanghaiMinute(date,"18:00")});
+  old.m1.addLesson({id:randomUUID(),studentId:f.studentId,date,subject:"数学",task:"合成任务",completion:"合成记录",assessment:"",nextStep:""});
+  const bytes = captureProtection([...old.stores,ops],"0.6.0",2,16);
+  const original = Buffer.from(bytes);
+  const prepared = prepareProtectionRestore(bytes,2,17);
+  assert.deepEqual(bytes,original);
+  assert.deepEqual(prepareProtectionRestore(bytes,2,17),prepared);
+  assert.deepEqual(prepareProtectionRestore(prepared,2,17),prepared);
+  assert.throws(() => prepareProtectionRestore(prepared,2,16), /较新/);
+  const archive = validateProtection(prepared);
+  assert.equal(archive.manifest.databases[4].schemaVersion,4);
+  const oldTables = batch7Tables(bytes), newTables = batch7Tables(prepared);
+  assert.equal(oldTables.reduce((n,t) => n+t.size,0),36);
+  assert.equal(newTables.reduce((n,t) => n+t.size,0),47);
+  let added = 0;
+  for (const [i, tables] of newTables.entries()) {
+    for (const [key, table] of tables) {
+      const prior = oldTables[i].get(key);
+      if (prior) assert.deepEqual(table,prior,key);
+      else { added++; assert.equal(table.rows.length,0,key); }
+    }
+  }
+  assert.equal(added,11);
+  const truncatedName = "sw-m2d-restore-"+randomUUID().replaceAll("-","");
+  const piece = n => {const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;};
+  const injected = spawnSync(exe,["restore",f.dir,truncatedName,"2","17"],{
+    input:Buffer.concat([piece(2),Buffer.from("{}"),piece(archive.images[0].length),archive.images[0].subarray(0,512)])});
+  assert.notEqual(injected.status,0);
+  assert(!existsSync(join(f.dir,truncatedName,"profile","restore.ready")));
+  await assert.rejects(io.inspect(f.dir,truncatedName,2,17));
+  const recovered = await io.restore(f.dir,prepared,true);
+  await assert.rejects(io.inspect(f.dir,recovered.profileName,2,16,"activation"));
+  const restored = await io.inspect(f.dir,recovered.profileName,2,17,"activation");
+  assert.deepEqual(restored.bytes,prepared);
+  const upgradedData = join(recovered.location,"data");
+  assert.throws(() => WorkspaceDatabase.open(join(upgradedData,"mvp.sqlite3"),join(upgradedData,"mvp.initialized"),16), {code:"recovery"});
+  const v17 = openStores(upgradedData,t,17);
+  const ops4 = OperationsDatabase.open(upgradedData,v17.m1);
+  t.after(() => ops4.close());
+  assert.deepEqual(ops4.attendancePlan(plan.id),plan);
+  const now = Date.now(), digest = "a".repeat(64), week = mondayOf(date);
+  v17.m1.protectionConnection().prepare("INSERT INTO sop_template_revisions VALUES(?,?,?,?,?,?,?)")
+    .run(1,week,"[]",null,randomUUID(),digest,now);
+  const edited = captureProtection([...v17.stores,ops4],"0.6.0",2,17);
+  const proof = await io.restore(f.dir,edited);
+  assert.deepEqual((await io.inspect(f.dir,proof.profileName,2,17)).bytes,edited);
+  assert.equal(batch7Tables(edited)[0].get("sop_template_revisions").rows.length,1);
+  const { exportTablesFor } = require("../build/business-export-schema.js");
+  const verifiedTables=batch7Tables(edited);
+  for (const table of exportTablesFor(17)) {
+    assert.deepEqual(verifiedTables[archive.manifest.databases.findIndex(db => db.file===table.store+".sqlite3")]
+      .get(table.name).columns, table.columns);
+  }
+  assert.equal(ops.protectionConnection().prepare("PRAGMA user_version").get().user_version,3);
+  assert.deepEqual(batch7Tables(captureProtection([...old.stores,ops],"0.6.0",2,16)),oldTables);
+});

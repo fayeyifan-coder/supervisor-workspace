@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { WorkspaceFault } from "./workspace-fault";
 import { verifyRecurringHistory } from "./recurring-schedule";
+import { groupDdl, groupTables, verifyGroupStructure } from "./attendance-group-schema";
 
 const ddl = [
   `CREATE TABLE attendance_plans (
@@ -92,8 +93,11 @@ export function operationsProtectionFor(m1Version: number) {
   ) STRICT`;
   const recurring = { ...operationsProtection, marker: "operations-v2\n", version: 2,
     tables: [...operationsProtection.tables, ...recurrenceTables], ddl: [...operationsProtection.ddl, ...recurrenceDDL] };
-  return m1Version < 10 ? recurring : { ...recurring, marker: "operations-v3\n", version: 3,
+  if (m1Version < 10) return recurring;
+  const flexible = { ...recurring, marker: "operations-v3\n", version: 3,
     tables: [...recurring.tables, "attendance_exceptions"], ddl: [...recurring.ddl, exceptionsDDL] };
+  return m1Version < 17 ? flexible : { ...flexible, marker: "operations-v4\n", version: 4,
+    tables: [...flexible.tables, ...groupTables], ddl: [...flexible.ddl, ...groupDdl] };
 }
 export type OperationsLayout = ReturnType<typeof operationsProtectionFor>;
 
@@ -105,6 +109,7 @@ export function verifyOperationsStudentLinks(database: DatabaseSync, m1StudentId
   }
 
   const version = Number(database.prepare("PRAGMA user_version").get()?.user_version);
+  if (version >= 4) verifyGroupStructure(database, m1StudentIds);
   if (version >= 2) verifyRecurringHistory(database, m1StudentIds, version >= 3);
   if (version >= 3 && database.prepare(`SELECT 1 FROM attendance_exceptions e
       LEFT JOIN operation_changes c ON c.entity_kind='attendance' AND c.entity_id=e.plan_id AND c.revision=e.revision

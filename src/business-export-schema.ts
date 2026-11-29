@@ -46,10 +46,25 @@ const planLinkTable = table("mvp", "study_plan_links", "学习任务与规划来
 const dailyDetails = table("mvp","learning_record_details","每日学习登记明细","lesson_id,attendance_id,task_id,prior_task_id,details_json");
 const trackingHistory = table("mvp","learning_unit_events","学科单元与检测历史","entity_id,revision,request_id,student_id,changed_on,saved_at,payload","history");
 const reviewHistory = table("mvp","learning_week_reviews","每周学习复盘历史","student_id,from_on,to_on,revision,request_id,saved_at,state,source_digest,snapshot_json,notes_json","history");
+const batch7Tables = [
+  table("mvp","sop_template_revisions","督学模板修订","revision,effective_week,tasks_json,source_sha256,request_id,request_sha256,created_at","history"),
+  table("mvp","sop_weeks","督学工作周","week_start,template_revision,request_id,request_sha256,enabled_at"),
+  table("mvp","sop_week_tasks","督学任务","id,week_start,template_task_id,origin,initial_json"),
+  table("mvp","sop_task_events","督学执行修订","task_id,revision,request_id,request_sha256,scheduled_on,state,actual_on,actual_at,snapshot_json,changed_at","history"),
+  table("mvp","sop_week_summaries","督学周总结","week_start,revision,request_id,request_sha256,source_digest,facts_json,text_json,saved_at","history"),
+  table("operations","attendance_group_requests","日期到课回执","request_id,command,payload_sha256,result_json,committed_at","internal"),
+  table("operations","attendance_group_templates","固定名单修订","revision,effective_week,roster_json,request_id,created_at","history"),
+  table("operations","attendance_group_weeks","固定到课周","week_start,template_revision,request_id,enabled_at"),
+  table("operations","attendance_group_visits","日期分组到课","id,week_start,student_id,visit_on,slot,origin,plan_state,attendance_status,actual_study_seconds,check_in_at,check_out_at,note,revision"),
+  table("operations","attendance_group_visit_versions","日期到课修订","visit_id,revision,request_id,event,related_visit_id,snapshot_json,changed_at","history"),
+  table("operations","attendance_reconciliation_versions","到课核对修订","student_id,scope_on,phase,revision,request_id,refs_json,decision_json,changed_at","history"),
+];
 export const exportTablesFor = (version: number) =>
-  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : [])];
+  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : []), ...(version >= 17 ? batch7Tables : [])];
 
 export const columnLabels: Record<string, string> = {
+ week_start:"机构周起日", visit_on:"到课日期", slot:"到课分组", attendance_status:"实际到课状态", actual_study_seconds:"实际学习秒数",
+ plan_state:"预计安排状态", effective_week:"生效周", roster_json:"固定名单", decision_json:"核对决定", refs_json:"核对原记录及修订",
  from_on:"复盘起日", to_on:"复盘止日", source_digest:"事实来源摘要", notes_json:"人工复盘字段", changed_on:"状态变化日期", lesson_id:"学习记录身份", attendance_id:"实际到课身份", prior_task_id:"引用未完成任务身份", details_json:"教学结构化明细",
  sha256: "原件 SHA256", filename: "原件文件名", byte_length: "原件字节数", imported_at: "导入时间戳",
  cells_json: "原文位置与文本", document_bytes: "Word 二进制原件", source_sha256: "关联原件 SHA256", task_id: "实际学习任务身份", entry_id: "规划条目身份", linked_at: "关联时间戳", basis_revision: "关联依据学习块修订", effective_on: "修订生效日", fields_json: "执行版本完整字段", initial_json: "不可变初始规划",
