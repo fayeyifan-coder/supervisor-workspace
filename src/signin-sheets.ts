@@ -6,17 +6,17 @@ import type { Student } from "./contracts";
 import type { OperationsDatabase } from "./operations";
 import { scheduleId, scheduleObject } from "./recurring-schedule";
 import { shanghaiMinute, shanghaiParts } from "./schedule-calendar";
-import { signinDates, type SigninChange, type SigninInput,
+import { defaultSigninSlots, monthlySigninDates, monthlyPrintSheets, signinDates, signinLabels, type MonthlySigninBlock, type SigninKind, type SigninChange, type SigninInput,
   type SigninPreview, type SigninResult, type SigninSource } from "./signin-calendar";
 import { requireExportDestination } from "./business-export-files";
 import { WorkspaceFault } from "./workspace-fault";
 
 function invalid(message: string): never { throw new WorkspaceFault("invalid", message); }
 
-export function readSigninPlan(store: OperationsDatabase, students: Student[], raw: unknown, now = Date.now()): SigninPreview {
+export function readSigninPlan(store: OperationsDatabase, students: Student[], raw: unknown, now = Date.now(), printDates?: string[]): SigninPreview {
   const { kind, period, slots, studentId, includePendingFlex, weekendGrouping } = scheduleObject(raw);
   if ((kind !== "weekday" && kind !== "saturday" && kind !== "sunday") || typeof period !== "string") invalid("请选择正确的签到表周期。");
-  const dates = signinDates(kind, period);
+  const dates = printDates ?? signinDates(kind, period);
   if (!dates.length) invalid("请选择有效的机构日期。");
   if (!Array.isArray(slots) || (kind === "weekday" ? slots.length !== 0 : slots.length !== 4)) invalid("周末需要四个打印时段。");
   const periods = slots.map(raw => {
@@ -35,7 +35,7 @@ export function readSigninPlan(store: OperationsDatabase, students: Student[], r
     ...(kind === "weekday" ? {includePendingFlex: includePendingFlex ?? true} : {weekendGrouping: weekendGrouping ?? "start"})};
   const preview: SigninPreview = { input, dates, groups: (kind === "weekday" ? ["周二至周五"] :
     periods.map(slot => slot.start + "–" + slot.end)).map(label => ({ label, members: [] })), warnings: [] };
-  const { visits, conflicts } = store.plannedSigninVisits(dates[0], dates.at(-1)!, now);
+  const { visits, conflicts } = store.plannedSigninVisits(dates[0], dates.at(-1)!, now,printDates!==undefined);
   const add = (row: { studentId: string; startAt: number; endAt: number }, source: SigninSource, conflict = false) => {
     if (selected && row.studentId !== selected) return;
     const alias = names.get(row.studentId);
@@ -244,4 +244,54 @@ export async function writeSigninFile(path: string, bytes: Buffer, preview: Sign
 
 export function signinPlanKey(preview: SigninPreview): string {
   return createHash("sha256").update(JSON.stringify(preview)).digest("hex");
+}
+
+function mergedSigninGroup(groups: SigninPreview["groups"], label: string) {
+  const members=new Map<string,SigninPreview["groups"][number]["members"][number]>();
+  for(const group of groups)for(const next of group.members){
+    let member=members.get(next.studentId);
+    if(!member){member={studentId:next.studentId,alias:next.alias,days:[]};members.set(member.studentId,member);}
+    for(const day of next.days){
+      const previous=member.days.find(value=>value.date===day.date);
+      if(previous)previous.sources=[...new Set([...previous.sources,...day.sources])];
+      else member.days.push({date:day.date,sources:[...day.sources]});
+    }
+  }
+  return {label,members:[...members.values()]};
+}
+
+export function readMonthlySignin(store:OperationsDatabase,students:Student[],raw:unknown,now=Date.now()):MonthlySigninBlock[]{
+  const {month,studentId,supplements=[]}=scheduleObject(raw);
+  const dates=typeof month==="string"?monthlySigninDates(month):null;
+  if(!dates)invalid("请选择有效的签到月份。");
+  if(!Array.isArray(supplements)||new Set(supplements).size!==supplements.length||
+    supplements.some(kind=>!Object.hasOwn(dates,kind)))invalid("补打类型无效。");
+  const result:MonthlySigninBlock[]=[];
+  for(const kind of Object.keys(dates) as SigninKind[]){
+    for(const [index,days] of dates[kind].entries()){
+      const weekday=kind==="weekday",extra=weekday?index>=4:index>0;
+      if(extra&&!supplements.includes(kind))continue;
+      const preview=readSigninPlan(store,students,{
+        kind,period:weekday?days[0]:month,studentId,
+        slots:weekday?[]:defaultSigninSlots(),includePendingFlex:weekday,weekendGrouping:"coverage",
+      },now,days);
+      if(!weekday)preview.groups=[
+        mergedSigninGroup(preview.groups.slice(0,2),"上午"),
+        mergedSigninGroup(preview.groups.slice(2),"下午"),
+      ];
+      sortMembers(preview);
+      const label=weekday?"周内第 "+(index+1)+" 周":signinLabels[kind].slice(0,2)+(extra?"补打":"");
+      result.push({id:kind+"-"+index,kind,label,extra,sheets:monthlyPrintSheets[kind],preview,key:signinPlanKey(preview)});
+    }
+    if(supplements.includes(kind)&&dates[kind].length<=(kind==="weekday"?4:1))invalid("该月份的此类签到表没有额外日期。");
+  }
+  return result;
+}
+
+export function monthlyWorkbookPreview(block:MonthlySigninBlock):SigninPreview{
+  const {preview}=block;
+  if(block.kind==="weekday")return preview;
+  const empty={label:"未选打印",members:[]};
+  return {...preview,groups:[block.sheets.includes(monthlyPrintSheets[block.kind][0])?preview.groups[0]:empty,empty,
+    block.sheets.includes(monthlyPrintSheets[block.kind][1])?preview.groups[1]:empty,empty]};
 }

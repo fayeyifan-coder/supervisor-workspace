@@ -99,7 +99,7 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
   <header className="schedule-heading"><div><h1>教学办公中心</h1><p className="muted">校对、生成与本机归档</p></div></header>
   <div className="schedule-buttons office-nav" aria-label="教学办公功能">{([["generate","生成教学文档"],["signin","生成签到表"],["archive","文档归档与备份"]] as const).map(([key,title])=><button key={key} className="secondary" type="button" disabled={busy} aria-pressed={mode===key} onClick={()=>{setMode(key);setNotice("");}}>{title}</button>)}</div>
   {notice&&<p role="status">{notice}</p>}
-  <div hidden={mode!=="signin"}><SigninSheetPanel archive api={api} students={students} studentId="" day={shanghaiParts(Date.now()).date}/></div>
+  <div hidden={mode!=="signin"}><SigninSheetPanel api={api} students={students} studentId="" day={shanghaiParts(Date.now()).date}/></div>
   {mode==="archive"&&<section className="panel"><h2>文档归档</h2>
    <p>此目录单独保护生成件、最终签字件与模板。SWBACK2 完整备份仅覆盖五库。请另外备份文档目录，恢复五库后可导入这份文档备份。</p>
    <div className="schedule-buttons"><button type="button" disabled={busy} onClick={()=>void archiveAction("backup")}>独立备份文档</button>
@@ -108,7 +108,7 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
    {history&&<><p className="muted">{history.location}</p>{history.unfinished>0&&<p role="alert">有 {history.unfinished} 项写入未完成。本次独立备份会排除这些暂存项，请保留原目录。</p>}
     {history.entries.length===0?<p>尚未生成或登记文档。</p>:<ul className="student-source-list">{history.entries.map(({record,path,integrity})=><li key={record.id}>
      <strong>{record.displayName}</strong><p>{record.range.from} 至 {record.range.to} · {record.sources.length} 名 · {record.status==="final"?"已登记最终件":"确认生成"} · {integrity==="ok"?"摘要一致":integrity==="missing"?"文件缺失":"摘要不符"}</p>
-     <p className="muted">{path}</p><details><summary>版本与来源</summary><p>{record.templateVersion} · {record.templateSha256}</p><p>{record.createdAt} · SHA256 {record.sha256}</p>
+     {record.signinPrintSheets&&<p>打印工作表 · {record.signinPrintSheets.join("、")}</p>}<p className="muted">{path}</p><details><summary>版本与来源</summary><p>{record.templateVersion} · {record.templateSha256}</p><p>{record.createdAt} · SHA256 {record.sha256}</p>
       <p>{record.sources.map(row=>students.find(s=>s.id===row.studentId)?.alias??"未找到学生").join("、")}</p>
       <p>{record.manual.length} 份人工校对记录</p>{record.manual.map(row=><p key={row.id}>{[row.evaluation,row.issues,row.next,row.feedback].filter(Boolean).join(" · ")}</p>)}</details>
      {integrity==="ok"&&<button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("open",record.id)}>打开归档文件</button>}

@@ -1,6 +1,6 @@
 const Excel = require("exceljs");
 
-async function fakeSigninTemplate(kind) {
+async function fakeSigninTemplate(kind, {singlePage=false}={}) {
   const book = new Excel.Workbook();
   book.creator = "SYNTHETIC original layout";
   for (let index = 0; index < (kind === "weekday" ? 1 : 4); index++) {
@@ -29,7 +29,8 @@ async function fakeSigninTemplate(kind) {
     sheet.pageSetup.printArea="A1:"+last+"30";
     sheet.pageSetup.printTitlesRow="1:4";
     sheet.pageSetup.margins={left:0.3,right:0.5,top:0.7,bottom:0.6,header:0.15,footer:0.2};
-    sheet.getRow(18).addPageBreak();
+    if(singlePage)Object.assign(sheet.pageSetup,{fitToPage:true,fitToWidth:1,fitToHeight:1});
+    else sheet.getRow(18).addPageBreak();
     sheet.getCell("A"+(ends[kind][index]+1)).value="合成底部保留说明";
     sheet.getCell("A1").font = {name: "Microsoft YaHei", bold: true, size: 14};
     sheet.getCell("A1").alignment = {horizontal: "center"};

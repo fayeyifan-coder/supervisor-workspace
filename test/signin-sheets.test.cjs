@@ -200,3 +200,86 @@ test("fixed weekend sheet order uses its header time and refuses ambiguous or ov
   groups[0].members=Array.from({length:29},()=>make(0));
   await assert.rejects(signinWorkbook(input,preview,"合成负责"),/28 个名单位置/);
 });
+
+
+test("monthly print roster merges weekend halves and keeps all data read-only for 20 synthetic students", async t=>{
+  const {exportFixture}=require("./export-fixture.cjs");
+  const {readMonthlySignin,monthlyWorkbookPreview}=require("../build/signin-sheets.js");
+  const {monthlySigninDates}=require("../build/signin-calendar.js");
+  const {validateProtection}=require("../build/offline-protection.js");
+  const {operations,m1,capture}=exportFixture(t,20,16);
+  const students=m1.students();
+  const month="2027-01",slot=(day,start,end)=>({id:randomUUID(),day,start,end});
+  const rule=(studentId,kind,slots)=>operations.changeCycleSchedule({action:"rule",id:randomUUID(),
+    studentId,requestId:randomUUID(),expectedRevision:0,definition:{kind,slots,startsOn:"2027-01-01",endsOn:null,paused:false}});
+  for(const [index,student] of students.entries()){
+    const times=defaultSigninSlots()[Math.floor(index/5)];
+    const hours=[slot(6,times.start,times.end),slot(0,times.start,times.end)];
+    if(index===0)hours.push(slot(6,"10:00","12:00"),slot(6,"14:00","16:00"));
+    rule(student.id,index===0?"long_term":"fixed",hours);
+    rule(student.id,index%2===0?"fixed":"flex",[slot(2,index%2===0?"09:00":"16:00",index%2===0?"10:00":"18:00")]);
+  }
+  const pre=validateProtection(capture()).images;
+  const now=shanghaiMinute("2027-01-31","23:00"), blocks=readMonthlySignin(operations,students,{month},now);
+  assert.deepEqual(blocks.map(block=>block.kind),["weekday","weekday","weekday","weekday","saturday","sunday"]);
+  assert.equal(blocks.reduce((sum,b)=>sum+b.sheets.length,0),8);
+  assert(blocks.every(block=>block.preview.dates.every(day=>day.startsWith(month))));
+  const weekday=blocks[1],members=weekday.preview.groups[0].members;
+  assert.equal(members.length,20);
+  assert(members.some(member=>member.days.some(day=>day.sources.includes("flex"))));
+  assert(members.some(member=>member.days.some(day=>day.sources.includes("rule"))));
+  const sat=blocks[4], sun=blocks[5];
+  assert.deepEqual(sat.preview.groups.map(group=>group.members.length),[10,11]);
+  assert.deepEqual(sun.preview.groups.map(group=>group.members.length),[10,10]);
+  const [am,pm]=sat.preview.groups;
+  assert.equal(am.members.filter(member=>member.studentId===students[0].id).length,1);
+  assert.equal(am.members.find(member=>member.studentId===students[0].id).days.length,4);
+  assert(pm.members.some(member=>member.studentId===students[0].id));
+  assert(am.members.some(member=>member.studentId===students[8].id));
+  assert(pm.members.some(member=>member.studentId===students[18].id));
+  const dates=monthlySigninDates(month);
+  assert.deepEqual([dates.weekday.length,dates.saturday.length,dates.sunday.length],[5,2,2]);
+  const supplements=readMonthlySignin(operations,students,{month,supplements:["weekday","saturday","sunday"]},now);
+  const extras=supplements.filter(block=>block.extra);
+  assert.deepEqual(extras.map(block=>block.preview.dates),[["2027-01-26","2027-01-27","2027-01-28","2027-01-29"],
+    ["2027-01-30"],["2027-01-31"]]);
+  assert.equal(supplements.reduce((sum,b)=>sum+b.sheets.length,0),13);
+  assert.throws(()=>readMonthlySignin(operations,students,{month:"2027-02",supplements:["saturday"]},now),/没有额外日期/);
+  const manual={group:0,studentId:students[19].id,date:sat.preview.dates[0],include:true};
+  const removals=am.members[0].days.map(day=>({group:0,studentId:am.members[0].studentId,date:day.date,include:false}));
+  const beforeRows=am.members.length;
+  adjustSigninPlan(sat.preview,students,[...removals,manual]);
+  assert.equal(sat.preview.groups[0].members.length,beforeRows);
+  for(const block of blocks){
+    const template=await fakeSigninTemplate(block.kind), original=new Excel.Workbook(), restored=new Excel.Workbook();
+    await original.xlsx.load(template);
+    const output=await signinWorkbook(template,monthlyWorkbookPreview(block),"合成负责",new Map([[students[19].id,"01000000009"]]));
+    await restored.xlsx.load(output);
+    assert.deepEqual(restored.worksheets.map(sheet=>sheet.name),original.worksheets.map(sheet=>sheet.name));
+    const permitted=original.worksheets.map(sheet=>new Set(["A2",...Array.from({length:sheet.rowCount-5},(_,i)=>["A"+(i+5),"B"+(i+5)]).flat()]));
+    await require("./template-diff.cjs").assertLayout(template,output,permitted);
+    for(const sheet of restored.worksheets.filter(sheet=>!block.sheets.includes(sheet.name))){
+      for(let row=5;row<sheet.rowCount;row++)assert.equal(sheet.getCell("A"+row).value,null);
+    }
+  }
+  assert.deepEqual(validateProtection(capture()).images,pre);
+});
+
+test("registered original templates keep version identity and survive independent backup without generated records",async t=>{
+  const {OfficeArchive}=require("../build/teaching-office-archive.js");
+  const root=await mkdtemp(join(tmpdir(),"test-monthly-template-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const source=new OfficeArchive(join(root,"source")), target=new OfficeArchive(join(root,"target"));
+  const weekday=await fakeSigninTemplate("weekday"), sat=await fakeSigninTemplate("saturday");
+  const first=await source.registerSignin("weekday",weekday);
+  assert.deepEqual(await source.registerSignin("weekday",weekday),first);
+  const a=await source.registerSignin("saturday",sat);
+  const b=await source.registerSignin("saturday",Buffer.concat([sat,Buffer.from("synthetic different version")]));
+  assert.notEqual(a.version,b.version);
+  await assert.rejects(source.signinTemplate("saturday",a.version),/已变化/);
+  const backup=await source.backup(root,[]);
+  assert.equal(backup.files,6);
+  assert.deepEqual(await target.restore(backup.path,new Set()),{records:0,templates:3,excludedPending:0});
+  assert.deepEqual(await target.signinVersions(),await source.signinVersions());
+  assert.deepEqual((await target.signinTemplate("weekday",first.version)).template,weekday);
+});

@@ -44,6 +44,11 @@ export const channels = {
   studentIntakeHistory: "m2c:student-intake-history",
   exportProtection: "m2d:export",
   previewSignin: "r3:preview-signin",
+  monthlySigninTemplates: "office:monthly-signin-templates",
+  registerMonthlySigninTemplate: "office:register-monthly-signin-template",
+  previewMonthlySignin: "office:preview-monthly-signin",
+  exportMonthlySignin: "office:export-monthly-signin",
+  openMonthlySigninPrintFolder: "office:open-monthly-signin-print-folder",
   exportSignin: "r3:export-signin",
   prepareBusinessExport: "m2e:prepare-export",
   writeBusinessExport: "m2e:write-export",
@@ -211,6 +216,14 @@ export interface WorkspaceApi {
   studyPlans(studentId: string): Promise<Result<import("./study-plan-model").PlanRecord[]>>;
   studyPlanSource(studentId:string,id:string): Promise<Result<{metadata: import("./study-plan-model").PlanSource;cells:import("./study-plan-model").PlanSourceCell[]}>>;
   exportStudyPlanSource(studentId:string,id:string): Promise<Result<string|null>>;
+  monthlySigninTemplates(): Promise<Result<import("./signin-calendar").SigninTemplateVersion[]>>;
+  registerMonthlySigninTemplate(kind:import("./signin-calendar").SigninKind):Promise<Result<import("./signin-calendar").SigninTemplateVersion|null>>;
+  previewMonthlySignin(input:import("./signin-calendar").MonthlySigninInput):Promise<Result<import("./signin-calendar").MonthlySigninBlock[]>>;
+  exportMonthlySignin(input:{input:import("./signin-calendar").MonthlySigninInput;
+    blocks:{id:string;key:string;sheets?:string[];changes:import("./signin-calendar").SigninChange[]}[];
+    teacher:string;phones:Record<string,string>;versions:Partial<Record<import("./signin-calendar").SigninKind,string>>}):
+    Promise<Result<import("./signin-calendar").MonthlySigninResult|null>>;
+  openMonthlySigninPrintFolder():Promise<Result<null>>;
   previewSignin(input: import("./signin-calendar").SigninInput): Promise<Result<{preview: import("./signin-calendar").SigninPreview; key: string}>>;
   exportSignin(input: {input: import("./signin-calendar").SigninInput; key: string; changes: import("./signin-calendar").SigninChange[]; archive?:boolean; teacher: string; phones?: Record<string,string>}): Promise<Result<import("./signin-calendar").SigninResult | null>>;
   prepareBusinessExport(input: {includeSourceText: boolean}): Promise<Result<import("./business-export").BusinessExportPreview>>;

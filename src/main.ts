@@ -44,7 +44,9 @@ import { readBackupStatus, recordSuccessfulBackup } from "./backup-status";
 import { Diagnostics, sqliteErrorCode } from "./diagnostics";
 import { BusinessExportPlans } from "./business-export";
 import { BusinessExportFiles, requireExportDestination } from "./business-export-files";
-import { adjustSigninPlan, loadSigninTemplate, readSigninPlan, signinPlanKey, signinPhones, signinWorkbook, writeSigninFile } from "./signin-sheets";
+import { monthlyPrintSheets, defaultSigninSlots, type SigninKind } from "./signin-calendar";
+import { monthlySigninWorkbookName, publishMonthlySignin } from "./monthly-signin-output";
+import { adjustSigninPlan, loadSigninTemplate, monthlyWorkbookPreview, readMonthlySignin, readSigninPlan, signinPlanKey, signinPhones, signinWorkbook, writeSigninFile } from "./signin-sheets";
 import { signinLabels } from "./signin-calendar";
 import { activeName, approvedSelection, approveActiveProfile, checkOriginalProtectionMode, isParentFollowUpProfile, isStudentEditProfile, studentServicesVersion, originalProfileSegments, readActivation, recoveryName, restoredStudentVersion, saveActivation, verifyActiveProfile, verifyProfileData,
   type ActivationState } from "./profile-activation";
@@ -663,6 +665,83 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     try { await file.writeFile(source.bytes); await file.sync(); }
     finally { await file.close(); }
     return destination;
+  }));
+
+  let latestMonthlyPrintFolder:string|undefined;
+  handle(channels.monthlySigninTemplates,event=>protect(event,()=>officeArchive.signinVersions()));
+  handle(channels.registerMonthlySigninTemplate,(event,raw:unknown)=>protect(event,async()=>{
+    if(typeof raw!=="string"||!Object.hasOwn(monthlyPrintSheets,raw))throw new WorkspaceFault("invalid","请选择需要登记的签到模板类型。");
+    const kind=raw as SigninKind;
+    const choice=await dialog.showOpenDialog(window,{title:"登记本机签到表原始模板",properties:["openFile"],
+      filters:[{name:"Excel 工作簿",extensions:["xlsx"]}]});
+    if(choice.canceled)return null;
+    const template=await loadSigninTemplate(choice.filePaths[0]);
+    const slots=kind==="weekday"?[]:defaultSigninSlots();
+    await signinWorkbook(template,{input:{kind,period:"2027-02",slots},dates:[],warnings:[],
+      groups:Array.from({length:kind==="weekday"?1:4},()=>({label:"",members:[]}))},"核验员");
+    return officeArchive.registerSignin(kind,template);
+  }));
+  handle(channels.previewMonthlySignin,(event,input:unknown)=>invokeSchedule(event,(store,students)=>{
+    if(state.pending||operationsPending.state().kind!=="empty")throw new WorkspaceFault("busy","请先核对未决教务操作。");
+    return readMonthlySignin(store,students(),input);
+  }));
+  handle(channels.exportMonthlySignin,(event,raw:unknown)=>protect(event,async()=>{
+    if(!operations?.flexibilityEnabled||!database||state.pending||operationsPending.state().kind!=="empty")
+      throw new WorkspaceFault("recovery","请先核对未决教务操作，再生成月度签到表。");
+    const {input,blocks,teacher,phones,versions}=scheduleObject(raw);
+    if(!Array.isArray(blocks)||!blocks.length||blocks.length>10)throw new WorkspaceFault("invalid","请选择需要输出的签到表。");
+    const month=scheduleObject(input).month as string, students=database.students();
+    const available=readMonthlySignin(operations,students,input), requestIds=new Set<string>();
+    const selected=blocks.map(request=>{
+      const {id,key,changes,sheets}=scheduleObject(request);
+      const block=available.find(item=>item.id===id);
+      if(!block||requestIds.has(block.id)||block.key!==key)throw new WorkspaceFault("conflict","月度预计名单已变化，请重新预览并核对。");
+      requestIds.add(block.id);
+      adjustSigninPlan(block.preview,students,changes);
+      if(sheets!==undefined&&(!Array.isArray(sheets)||!sheets.length||new Set(sheets).size!==sheets.length||
+        sheets.some(sheet=>!block.sheets.includes(sheet))))throw new WorkspaceFault("invalid","所选打印页与原件不一致。");
+      return {block,changes:changes as import("./signin-calendar").SigninChange[],
+        sheets:sheets===undefined?block.sheets:block.sheets.filter(sheet=>sheets.includes(sheet))};
+    });
+    const allPhones=signinPhones({...selected[0].block.preview,groups:selected.flatMap(({block})=>block.preview.groups)},phones);
+    const expected=scheduleObject(versions);
+    const kinds=[...new Set(selected.map(({block})=>block.kind))];
+    const templates=await Promise.all(kinds.map(kind=>officeArchive.signinTemplate(kind,expected[kind])));
+    const choice=await dialog.showOpenDialog(window,{title:"选择月度签到表保存目录",properties:["openDirectory"],
+      defaultPath:production?.exports??"D:\\Codex-Development\\Exports"});
+    if(choice.canceled)return null;
+    const parent=choice.filePaths[0];
+    if(production&&isWithin(production.root,parent)&&!isWithin(production.exports,parent))
+      throw new WorkspaceFault("invalid","请选择专用 Exports 或正式资料目录外的本机位置。");
+    const ordered=selected.sort((a,b)=>available.indexOf(a.block)-available.indexOf(b.block));
+    const rendered=await Promise.all(ordered.map(async item=>{
+      const {entry,template}=templates[kinds.indexOf(item.block.kind)];
+      const block={...item.block,sheets:item.sheets};
+      const bytes=await signinWorkbook(template,monthlyWorkbookPreview(block),teacher,allPhones);
+      return {...item,entry,template,bytes,block};
+    }));
+    const result=await publishMonthlySignin(parent,month,rendered,exportForbiddenRoots());
+    latestMonthlyPrintFolder=result.printFolder;
+    for(const {block,entry,template,bytes,changes} of rendered){
+      try{
+        const inPrint=(index:number)=>block.sheets.includes(monthlyPrintSheets[block.kind][index]);
+        const printGroups=block.preview.groups.filter((_,index)=>inPrint(index));
+        const ids=[...new Set(printGroups.flatMap(group=>group.members.map(member=>member.studentId)))];
+        const dates=block.preview.dates;
+        await officeArchive.save({kind:"signin",format:"xlsx",status:"generated",
+          displayName:monthlySigninWorkbookName(month,block),createdAt:new Date().toISOString(),
+          templateVersion:entry.version,templateSha256:entry.sha256,range:{from:dates[0],to:dates.at(-1)!},
+          sources:ids.map(studentId=>({studentId,digest:signinPlanKey({...block.preview,groups:printGroups}),reviewRevision:null})),
+          manual:[],signinChanges:changes.filter(change=>inPrint(change.group)),signinPrintSheets:block.sheets},bytes,template);
+      }catch{result.archiveWarnings++;}
+    }
+    return result;
+  }));
+  handle(channels.openMonthlySigninPrintFolder,event=>protect(event,async()=>{
+    if(!latestMonthlyPrintFolder)throw new WorkspaceFault("invalid","本次会话中尚未生成月度打印件。");
+    requireExportDestination(latestMonthlyPrintFolder,exportForbiddenRoots());
+    if(await shell.openPath(latestMonthlyPrintFolder))throw new WorkspaceFault("failed","无法打开打印件目录。");
+    return null;
   }));
   handle(channels.previewSignin, (event, input: unknown) => invokeSchedule(event, (store, students) => {
     if (state.pending) throw new WorkspaceFault("busy", "当前档案即将切换，请重新打开课表。");

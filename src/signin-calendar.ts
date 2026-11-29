@@ -46,3 +46,38 @@ export function signinDates(kind: SigninKind, period: string): string[] {
   }
   return dates;
 }
+
+export interface MonthlySigninInput {
+  month: string; studentId?: string; supplements?: SigninKind[];
+}
+export interface MonthlySigninBlock {
+  id: string; kind: SigninKind; label: string; extra: boolean; sheets: string[]; preview: SigninPreview; key: string;
+}
+export interface MonthlySigninResult {
+  folder: string; printFolder: string; pages: number; workbooks: number; archiveWarnings: number;
+}
+export interface SigninTemplateVersion {
+  kind: SigninKind; version: string; sha256: string; registeredAt: string;
+}
+
+export const monthlyPrintSheets: Record<SigninKind,string[]> = {
+  weekday:["Sheet2"], saturday:["周六8-10","2-4"], sunday:["8-10","2-4"],
+};
+
+export function monthlySigninDates(month:string): Record<SigninKind,string[][]> | null {
+  const first=month+"-01";
+  if(!/^\d{4}-\d{2}$/.test(month)||shanghaiMinute(first,"00:00")===null||month>="9998-12")return null;
+  const weekdayWeeks=new Map<string,string[]>();
+  for(let date=first;date.startsWith(month);date=shiftDate(date,1)){
+    const day=weekday(date);
+    if(day<2||day>5)continue;
+    const monday=mondayOf(date);
+    if(!weekdayWeeks.has(monday))weekdayWeeks.set(monday,[]);
+    weekdayWeeks.get(monday)!.push(date);
+  }
+  const weekend=(kind:"saturday"|"sunday")=>{
+    const days=signinDates(kind,month);
+    return [days.slice(0,4),...(days.length>4?[days.slice(4)]:[])];
+  };
+  return {weekday:[...weekdayWeeks.values()],saturday:weekend("saturday"),sunday:weekend("sunday")};
+}

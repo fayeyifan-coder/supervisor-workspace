@@ -365,7 +365,7 @@ export class OperationsDatabase {
   }
 
   // Print previews use recorded plans first. Future occurrences can be previewed without creating attendance rows.
-  plannedSigninVisits(from: string, to: string, now = Date.now()) {
+  plannedSigninVisits(from: string, to: string, now = Date.now(), includeUnmaterializedPast=false) {
     if (!this.flexibilityEnabled) recovery("当前档案尚未启用签到表。");
     const range = scheduleCommand({ action: "generate", from, to });
     if (range.action !== "generate") invalid("签到表日期无效。");
@@ -382,7 +382,7 @@ export class OperationsDatabase {
     for (const { rule, date, slot } of this.cycleSlots(config.rules, range.from, range.to)) {
       if (rule.kind === "flex" || rule.paused || !active.has(rule.studentId)) continue;
       const startAt = shanghaiMinute(date, slot.start)!, endAt = shanghaiMinute(date, slot.end)!;
-      if (startAt <= now || originExists.get(stableScheduleId("plan", rule.id, slot.id, date))) continue;
+      if ((!includeUnmaterializedPast && startAt <= now) || originExists.get(stableScheduleId("plan", rule.id, slot.id, date))) continue;
       const visit = { studentId: rule.studentId, startAt, endAt };
       if (!rangeFitsHours(startAt, endAt, config.hours) ||
         occupying.some(plan => plan.studentId === rule.studentId && plan.startAt < endAt && plan.endAt > startAt)) {
