@@ -76,7 +76,8 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
     return()=>{current=false;};
   },[api,visible,mode,first,last,filter,reload]);
   const weekData=state?.week===monday?state:undefined;
-  const rows=weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn")??[];
+  const rows=weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn")
+    .sort((a,b)=>(names.get(a.studentId)??"").localeCompare(names.get(b.studentId)??"","zh-CN",{numeric:true}))??[];
   const chosen=rows.filter(v=>selected.includes(v.id));
   const visitForEdit=rows.find(v=>v.id===target);
   const conflicts=weekData?.conflicts.filter(v=>v.date===date&&v.slot===slot)??[];

@@ -10,6 +10,7 @@ module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,p
  const students=[];
  for(let i=1;i<=20;i++) students.push(ok(await api("createStudent",{id:randomUUID(),alias:"合成到课学生"+String(i).padStart(2,"0"),
   grade:"七年级",subjects:"数学",goal:"",notes:""})));
+ await reopen();
  const ids=students.map(s=>s.id),roster=Object.fromEntries(["tue","wed","thu","fri","sat-am","sat-pm","sun-am","sun-pm"].map(key=>[key,ids]));
  const changes=async commands=>ok(await api("changeGroupedAttendance",commands)).map(ok);
  await changes([{kind:"template",requestId:randomUUID(),expectedRevision:0,effectiveWeek:monday,roster}]);
@@ -18,6 +19,7 @@ module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,p
  if(dow===1) await changes(ids.map(studentId=>({kind:"visit",requestId:randomUUID(),studentId,date:day,slot,expectedRevision:0,add:true})));
  if(dow===1){await click("精确签到",".group-attendance button");await click("今日到课","nav button");}
  await wait(()=>ui('document.querySelectorAll(".group-attendance tbody tr input[type=checkbox]").length===20'),"20 rendered students");
+ assert.equal(await ui('Array.from(document.querySelectorAll(".group-attendance .group-name")).filter(x=>x.textContent.startsWith("合成到课学生")).length'),20);
  await click("全选当前名单",".group-attendance button");
  await click("批量确认到课",".group-attendance button");
  await wait(()=>ui('document.querySelectorAll(".group-missing").length===20'),"unknown hours remain pending");
