@@ -17,6 +17,7 @@ const { ProtectionFiles, captureProtection, validateProtection } = require("../b
 const { provisionPrimary, prepareLegacyMigration, reviewOperationsBackup } = require("../build/production-admission.js");
 const { productionRootOf, requireProductionProfile, primaryMarker } = require("../build/production-profile.js");
 const { readActivation, saveActivation, verifyActiveProfile, approveActiveProfile } = require("../build/profile-activation.js");
+const { shanghaiMinute, shanghaiParts, shiftDate } = require("../build/schedule-calendar.js");
 const { DatabaseSync } = require("node:sqlite");
 
 const native = new ProtectionFiles(join(__dirname, "../build/recovery-io.exe"));
@@ -178,9 +179,10 @@ test("missing operation descriptors stop further writes and verified recovery re
   await provisionPrimary(target, migration.candidate.location, migration.activationSha256, native);
   const { owner, profile } = requireProductionProfile(target);
   const f = openFive(profile, t);
-  const request = () => ({
+  const planDate = shiftDate(shanghaiParts(Date.now()).date, 1);
+  const request = (date = planDate) => ({
     command: "saveAttendancePlan", requestId: randomUUID(), id: randomUUID(), studentId: student.id,
-    expectedRevision: 0, startAt: Math.ceil(Date.now() / 60000) * 60000 + 86400000,
+    expectedRevision: 0, startAt: shanghaiMinute(date, "16:00"), endAt: shanghaiMinute(date, "18:00"),
     exception: { confirmed: true, reason: "合成核对" },
   });
   const journal = new OperationsPending(profile);
@@ -208,7 +210,7 @@ test("missing operation descriptors stop further writes and verified recovery re
     assert.equal(db.prepare("SELECT count(*) AS n FROM attendance_plans").get().n, 1);
     assert.equal(db.prepare("SELECT request_id FROM operation_requests").get().request_id, committed.requestId);
   } finally { db.close(); }
-  const afterCommit = { ...request(), startAt: committed.startAt + 7 * 86400000 };
+  const afterCommit = request(shiftDate(planDate, 7));
   const restoredJournal = new OperationsPending(recovered.location);
   restoredJournal.begin(afterCommit);
   selected.ops.saveAttendancePlan(afterCommit);
