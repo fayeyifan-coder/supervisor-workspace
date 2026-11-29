@@ -61,7 +61,7 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  ok(await api('savePlanVersion',{studentId:first.id,planId,requestId:randomUUID(),expectedRevision:0,
   effectiveOn:today,startsOn:today,endsOn:'',state:'active',reason:'合成执行',fields}));
  async function picker(path,canceled=false){
-  await main(E+'.dialog.showOpenDialog=async()=>'+JSON.stringify({canceled,filePaths:path?[path]:[]})+';true');
+  await main(E+'.dialog.showOpenDialog=async()=>('+JSON.stringify({canceled,filePaths:path?[path]:[]})+');true');
  }
  await picker(output);
  const before=validateProtection(await readFile(ok(await api('exportProtection')).location));
@@ -72,6 +72,10 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  await click('选择本机模板并预览','.teaching-office button');
  await wait(()=>ui('document.querySelector(".teaching-office").innerText.includes("20 份可生成")'),'20 preview');
  const previewMs=Math.round(performance.now()-pre);
+ const select="[data-office-review-student]";
+ await ui('(()=>{const el=document.querySelector('+JSON.stringify(select)+');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(el,'+JSON.stringify(first.id)+');el.dispatchEvent(new Event("change",{bubbles:true}));return true;})()');
+ await wait(()=>ui('document.querySelector(".office-facts")?.innerText.includes("合成课内事实1")'));
+ await ui('(()=>{const el=document.querySelector("[data-office-evaluation]");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,"合成逐份人工校对");el.dispatchEvent(new Event("input",{bubbles:true}));return true;})()');
  await profileShot('office-preview.png');
  await picker(null,true);
  await click('确认批量生成','.teaching-office button');
@@ -85,6 +89,7 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  assert.equal(history.entries.length,20);assert(history.entries.every(x=>x.integrity==='ok'));
  await profileShot('office-batch-result.png');
  const withFacts=history.entries.find(x=>x.record.sources[0].studentId===first.id);
+ assert.equal(withFacts.record.manual[0].evaluation,"合成逐份人工校对");
  const book=new Workbook();await book.xlsx.readFile(withFacts.path);
  assert.equal(book.worksheets[0].getCell('M3').value,null);
  assert.equal(book.worksheets[0].getCell('F3').value,null);

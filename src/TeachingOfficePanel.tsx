@@ -89,9 +89,9 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
  const generated=outcomes?.some(r=>r.id===item?.id&&r.path)??false;
  return <section className="schedule-page teaching-office" aria-label="教学办公" data-profile-switch-draft={dirty||busy?"":undefined}>
   <header className="schedule-heading"><div><h1>教学办公中心</h1><p className="muted">校对、生成与本机归档</p></div></header>
-  <div className="schedule-buttons" aria-label="教学办公功能">{([["generate","生成教学文档"],["signin","生成签到表"],["archive","文档归档与备份"]] as const).map(([key,title])=><button key={key} className="secondary" type="button" disabled={busy} aria-pressed={mode===key} onClick={()=>{setMode(key);setNotice("");}}>{title}</button>)}</div>
+  <div className="schedule-buttons office-nav" aria-label="教学办公功能">{([["generate","生成教学文档"],["signin","生成签到表"],["archive","文档归档与备份"]] as const).map(([key,title])=><button key={key} className="secondary" type="button" disabled={busy} aria-pressed={mode===key} onClick={()=>{setMode(key);setNotice("");}}>{title}</button>)}</div>
   {notice&&<p role="status">{notice}</p>}
-  {mode==="signin"&&<SigninSheetPanel archive api={api} students={students} studentId="" day={shanghaiParts(Date.now()).date}/>}
+  <div hidden={mode!=="signin"}><SigninSheetPanel archive api={api} students={students} studentId="" day={shanghaiParts(Date.now()).date}/></div>
   {mode==="archive"&&<section className="panel"><h2>文档归档</h2>
    <p>此目录单独保护生成件、最终签字件与模板。SWBACK2 完整备份仅覆盖五库。请另外备份文档目录，恢复五库后可导入这份文档备份。</p>
    <div className="schedule-buttons"><button type="button" disabled={busy} onClick={()=>void archiveAction("backup")}>独立备份文档</button>
@@ -102,7 +102,7 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
      <strong>{record.displayName}</strong><p>{record.range.from} 至 {record.range.to} · {record.sources.length} 名 · {record.status==="final"?"已登记最终件":"确认生成"} · {integrity==="ok"?"摘要一致":integrity==="missing"?"文件缺失":"摘要不符"}</p>
      <p className="muted">{path}</p><details><summary>版本与来源</summary><p>{record.templateVersion} · {record.templateSha256}</p><p>{record.createdAt} · SHA256 {record.sha256}</p>
       <p>{record.sources.map(row=>students.find(s=>s.id===row.studentId)?.alias??"未找到学生").join("、")}</p>
-      <p>{record.manual.length} 份人工校对记录</p></details>
+      <p>{record.manual.length} 份人工校对记录</p>{record.manual.map(row=><p key={row.id}>{[row.evaluation,row.issues,row.next,row.feedback].filter(Boolean).join(" · ")}</p>)}</details>
      {integrity==="missing"?<button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("relink",record.id)}>重新定位原文件</button>:
       <button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("final",record.id)}>登记人工编辑或签字件</button>}
     </li>)}</ul>}</>}
@@ -122,14 +122,14 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
     {kind!=="plan"&&<label>学习事实来源<select value={source} onChange={e=>setSource(e.target.value as OfficeSource)}><option value="prefer-confirmed">优先已确认复盘</option><option value="confirmed">仅使用已确认复盘</option><option value="live">实时事实</option></select></label>}
    </fieldset>
    {kind==="parent"&&<p className="muted">机构旧 XLS 请在 Excel 或 WPS 中另存为本机 XLSX 副本，保留原件。</p>}
-   <button type="submit" disabled={busy}>{kind==="plan"?"查看执行版本":"选择本机模板并预览"}</button>
+   <button className="primary" type="submit" disabled={busy}>{kind==="plan"?"查看执行版本":"选择本机模板并预览"}</button>
   </form>
   {preview&&<section className="panel">
    <header className="schedule-form-heading"><h2>逐份核对</h2><span>{preview.items.length} 份可生成 · {preview.skipped.length} 份待补</span></header>
    {preview.skipped.length>0&&<ul>{preview.skipped.map(r=><li key={r.id}>{r.alias} · {r.message}</li>)}</ul>}
    {preview.items.length>0&&<div className="schedule-buttons">
-    <label>查看学生<select value={active} disabled={busy} onChange={e=>{setActive(e.target.value);setMetric(m=>({...m,factId:""}));}}>{preview.items.map(row=><option value={row.id} key={row.id}>{row.alias}</option>)}</select></label>
-    <button type="button" disabled={busy} onClick={()=>void generate()}>{outcomes?"重试未生成文档":"确认批量生成"}</button>
+    <label>查看学生<select data-office-review-student value={active} disabled={busy} onChange={e=>{setActive(e.target.value);setMetric(m=>({...m,factId:""}));}}>{preview.items.map(row=><option value={row.id} key={row.id}>{row.alias}</option>)}</select></label>
+    {(!outcomes||outcomes.some(r=>!r.path))&&<button type="button" className="primary" disabled={busy} onClick={()=>void generate()}>{outcomes?"重试未生成文档":"确认批量生成"}</button>}
     <button type="button" className="secondary" disabled={busy} onClick={()=>{if(allowReset()){setPreview(undefined);setEdits({});setOutcomes(undefined);setMetric(m=>({...m,value:"",source:""}));}}}>关闭预览</button>
    </div>}
    {item&&draft&&<div>
@@ -147,7 +147,7 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
     {item.checks.length>0&&<p>检测与成绩 · {item.checks.join("；")}</p>}
     {!item.planChoices&&<fieldset className="schedule-fields" disabled={busy||generated}>
      <legend>人工校对</legend>
-     <label>评价<textarea rows={2} maxLength={4000} value={draft.evaluation} onChange={e=>patch({evaluation:e.target.value})}/></label>
+     <label>评价<textarea data-office-evaluation rows={2} maxLength={4000} value={draft.evaluation} onChange={e=>patch({evaluation:e.target.value})}/></label>
      <label>问题与干预<textarea rows={2} maxLength={4000} value={draft.issues} onChange={e=>patch({issues:e.target.value})}/></label>
      <label>{item.weeks?"居家建议与下月计划":"下周学习目标与计划"}<textarea rows={2} maxLength={4000} value={draft.next} onChange={e=>patch({next:e.target.value})}/></label>
     </fieldset>}
@@ -171,8 +171,8 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
    </div>}
   </section>}
   {outcomes&&<section className="panel"><h2>生成结果</h2><p className="muted">可在 Excel 或 WPS 中使用 Ctrl+P 查看打印预览。</p><ul>
-   {outcomes.map(row=><li key={row.id}>{row.alias} · {row.path??row.message}
-    {row.path&&<button type="button" className="secondary" onClick={()=>void show(row.id)}>打开文档</button>}</li>)}
+   {outcomes.map(row=><li key={row.id}>{row.alias} · {row.path?"已生成并归档":row.message}
+    {row.path&&<><button type="button" className="secondary" onClick={()=>void show(row.id)}>打开文档</button><details><summary>查看位置</summary><p>{row.path}</p></details></>}</li>)}
   </ul></section>}
   </div>
  </section>;

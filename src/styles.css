@@ -129,6 +129,8 @@ dd { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
 .business-export-source { display: flex; gap: .5rem; align-items: flex-start; margin: 1rem 0; }
 .business-export-source input { width: 1.1rem; height: 1.1rem; flex: 0 0 auto; }
 
+.masthead .brand { flex-shrink: 0; white-space: nowrap; }
+.teaching-office .office-nav { margin: 0 0 .75rem; }
 .teaching-office .panel { margin-bottom: 1rem; }
 .office-table-scroll { overflow-x: auto; }
 .office-facts { width: 100%; border-collapse: collapse; margin: .75rem 0; text-align: left; }

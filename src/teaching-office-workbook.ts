@@ -206,7 +206,7 @@ export async function teamWorkbook(source:Worksheet,items:OfficeItem[],edits:Map
    put(col,[...new Set(habits.filter(h=>pattern.test(h)))].join("；"),"已登记观察");
   }
   put("N",[manual?.issues??item.issues,...item.facts.flatMap(f=>[f.issue,f.intervention])].filter(Boolean).join("\n"),"问题及教师干预");
-  put("O",[manual?.evaluation??item.evaluations,manual?.next??item.next].filter(Boolean).join("\n"),"评价及下周安排");
+  put("O",[manual?.evaluation??item.evaluations,manual?.next??item.next,...(item.followUps??[])].filter(Boolean).join("\n"),"评价及下周安排");
   extra.push({label:item.alias+" 来源",text:(item.reviewRevision?"确认复盘第 "+item.reviewRevision+" 版":"实时事实")+" · "+item.digest});
  }
  sheet.pageSetup.printTitlesRow="1:4";

@@ -182,3 +182,18 @@ test('archive retains final versions and detects missing, tampered and unrelated
  await fs.appendFile(p.join(backup.path,'doc-'+final.id,'document.xlsx'),'synthetic changed byte');
  await assert.rejects(dest.restore(backup.path,new Set([student])),/摘要/);
 });
+
+test('monthly detection keeps the fixed older score while office notes retain open follow-ups',t=>{
+ const f=exportFixture(t,1,16),studentId=f.studentId;
+ const stores={m1:f.m1.protectionConnection(),ops:f.operations.protectionConnection(),work:f.work.protectionConnection()};
+ const unit={id:randomUUID(),studentId,date:'2026-11-26',requestId:randomUUID(),expectedRevision:0,
+  fields:{kind:'unit',subject:'数学',title:'合成复习单元',state:'learned',basis:'合成学习过程',planning:null}};
+ f.m1.saveLearningTracking(stores.work,unit);
+ f.m1.saveLearningTracking(stores.work,{...unit,id:randomUUID(),requestId:randomUUID(),fields:{kind:'check',unitId:unit.id,scope:'合成检测范围',
+  due:'2026-11-26',state:'tested',result:{kind:'score',id:f.scoreId,revision:1},next:'',reminderId:null}});
+ const result=prepareOffice(stores,f.m1.students(),{kind:'parent',source:'live',range:{from:'2026-11-01',to:'2026-11-30'},studentIds:[studentId]},Buffer.from('synthetic'));
+ const record=result.items[0].weeks.flatMap(week=>week.results).find(x=>x.includes('合成检测范围'));
+ assert(record.includes('第 1 版'));
+ assert(record.includes('90.25/150.50'));
+ assert(Array.isArray(result.items[0].followUps));
+});

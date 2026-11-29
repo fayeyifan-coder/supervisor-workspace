@@ -26,7 +26,7 @@ export interface OfficeItem {
  selectedPlan?:PlanVersion; selectedPlanId?:string;
  attendance?:{count:number;minutes:number|null};
  progress?:{planned:number;executed:number;completed:number;skipped:number;uncertain:number};
- contacts?:string[];
+ contacts?:string[]; followUps?:string[];
  id: string; alias: string; grade: string; range: ReviewRange;
  digest: string; reviewRevision: number | null; confirmedRevisions: number[]; outdated: boolean;
  facts: OfficeFact[]; evaluations: string; issues: string; next: string; checks: string[]; plans: string[];

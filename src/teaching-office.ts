@@ -74,7 +74,7 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
  const rows=facts.facts.map(row=>{
   // Historical review facts lack these fields. Live evidence only attributes time to a single recorded chapter.
   const detail=!snap&&row.taskId?query.get(row.taskId,student.id):undefined;
-  const duration=detail?.task_count===1&&typeof detail.actual_start==="number"&&typeof detail.actual_end==="number"&&detail.actual_end>detail.actual_start
+  const duration=!row.evidence?.skipped&&row.completion!=="skipped"&&detail?.task_count===1&&typeof detail.actual_start==="number"&&typeof detail.actual_end==="number"&&detail.actual_end>detail.actual_start
    ?Math.floor((detail.actual_end-detail.actual_start)/60000):null;
   const completion=row.evidence?.teaching;
   const state=(row.evidence?.skipped||row.completion==="skipped")?"跳过":labels[completion??row.completion]??"完成程度未评估";
@@ -92,6 +92,10 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
   const grade=record?.fields.score&&record.fields.maximum?" "+record.fields.score+"/"+record.fields.maximum:"";
   return [result.date+" · "+result.subject+" · "+check.scope+" · "+result.title+grade+"（"+(result.kind==="training"?"专项训练":"考试")+"第 "+result.revision+" 版"+(result.plan?"，方案第 "+result.plan.revision+" 版":"")+"）"];
  });
+ if(weeks)for(const week of weeks){
+  const matches=results.filter(line=>line.slice(0,10)>=week.range.from&&line.slice(0,10)<=week.range.to);
+  week.results=[...new Set([...week.results,...matches])];
+ }
  const plans=facts.plans.map(row=>row.subject+" · "+row.content+"（第 "+row.revision+" 版）");
  return {id:student.id,alias:student.alias,grade:student.grade,range:input.range,digest:weeks?monthFingerprint(snap?.sourceDigest??view.sourceDigest,weeks):snap?.sourceDigest??fingerprint([view.sourceDigest,rows]),
   ...(weeks?{weeks,feedback:feedbackFrom(weeks)}:{}),
@@ -100,6 +104,7 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
   progress:{planned:facts.plans.length,executed:facts.plans.filter(x=>x.evidence?.executed??["recorded","executed"].includes(x.execution)).length,
    completed:facts.plans.filter(x=>x.evidence?.completed??x.execution==="recorded").length,
    skipped:rows.filter(x=>x.completion==="跳过").length,uncertain:facts.facts.filter(x=>x.planningNeedsReview).length},
+  followUps:facts.followUps.map(row=>[row.date,row.text,row.next].filter(Boolean).join(" · ")),
   contacts:facts.contacts.map(row=>row.date+" · "+row.text),
   facts:rows,evaluations:snap?.notes.evaluation??"",issues:snap?.notes.issues??"",next:[snap?.notes.next,...rows.map(r=>r.next)].filter(Boolean).join("\n"),
   checks:[...new Set([...scores,...results])],plans};

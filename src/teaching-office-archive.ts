@@ -48,6 +48,8 @@ function checkMetadata(r:OfficeDocumentRecord,id:string) {
  if(!r||r.schema!==1||r.id!==id||!["generated","final"].includes(r.status)||
   !["progress","parent","weekly","plan","signin"].includes(r.kind)||!["xlsx","docx"].includes(r.format)||
   !hash.test(r.sha256)||!hash.test(r.templateSha256)||!Number.isSafeInteger(r.bytes)||r.bytes<=0||r.bytes>maxFile||
+  typeof r.displayName!=="string"||r.displayName.length>250||typeof r.createdAt!=="string"||!Number.isFinite(Date.parse(r.createdAt))||
+  !Array.isArray(r.manual)||!r.range||typeof r.range.from!=="string"||typeof r.range.to!=="string"||
   !Array.isArray(r.sources)||r.sources.length===0&&r.kind!=="signin"||r.sources.length>500)fail("文档历史记录结构无效。");
  for(const row of r.sources)planId(row.studentId);
  if(r.previousId)planId(r.previousId);
