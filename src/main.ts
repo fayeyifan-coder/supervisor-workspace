@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, protocol, session, type IpcMainInvokeEvent, type Session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, clipboard, protocol, session, type IpcMainInvokeEvent, type Session } from "electron";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
@@ -717,6 +717,11 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     }
     if(!isTrusted(event,window))throw new WorkspaceFault("conflict","工作窗口已变化，请重新预览。");
     return office.generate(raw,parent,exportForbiddenRoots());
+  }));
+  handle(channels.copyOfficeFeedback,(event,value:unknown)=>protect(event,async()=>{
+    if(typeof value!=="string"||!value.trim()||value.length>500||value.includes("\0"))throw new WorkspaceFault("invalid","请输入有效的反馈初稿。");
+    clipboard.writeText(value);
+    return null;
   }));
   handle(channels.openOffice,(event,token:unknown,id:unknown)=>protect(event,async()=>{
     const path=office.file(token,id);

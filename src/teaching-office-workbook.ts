@@ -16,6 +16,8 @@ export async function loadOfficeLayout(bytes:Buffer,kind:OfficeKind):Promise<Wor
  const main=book.worksheets[0];
  if(!main||main.state!=="visible"&&main.state!==undefined)fail("找不到可用的模板首张工作表。");
  const merges=mergeList(main);
+ if(kind==="parent"&&(main.rowCount<32||main.columnCount<9||!["A1:I1","A2:I2","C5:I6","C7:I9","C28:I30","C31:I32"].every(range=>merges.includes(range))))
+  fail("家校沟通模板需采用已登记的四周 A1:I32 版式。");
  if(kind==="progress"&&(main.rowCount<30||main.columnCount<15||
   !["A1:O1","G2:J2","B30:O30",...blocks.map(([a,b])=>"A"+a+":A"+b)].every(range=>merges.includes(range))||
   !Object.entries(progressHeaders).every(([cell,text])=>main.getCell(cell).text.trim()===text)))fail("模板与本机登记的周进度表结构不符。");
@@ -70,7 +72,10 @@ function addExtra(book:Workbook,notes:Extra[]){
 
 function compact(sheet:Worksheet,address:string,text:string,extra:Extra[],label:string){
  if(!text)return;
- const cell=sheet.getCell(address),width=sheet.getColumn(cell.col).width??12,height=sheet.getRow(Number(cell.row)).height??24;
+ const cell=sheet.getCell(address),range=mergeList(sheet).find(r=>r.startsWith(address+":"));
+ const final=range?sheet.getCell(range.split(":")[1]):cell;
+ const width=Array.from({length:Number(final.col)-Number(cell.col)+1},(_,i)=>sheet.getColumn(Number(cell.col)+i).width??12).reduce((a,b)=>a+b,0);
+ const height=Array.from({length:Number(final.row)-Number(cell.row)+1},(_,i)=>sheet.getRow(Number(cell.row)+i).height??24).reduce((a,b)=>a+b,0);
  const chars=Array.from(text).reduce((n,c)=>n+(c.charCodeAt(0)>255?2:1),0);
  const fit=chars<=Math.floor(Math.max(3,width-1)*Math.max(1,Math.floor(height/15)))&&!text.includes("\n");
  if(fit)cell.value=text;
@@ -135,4 +140,42 @@ export async function progressWorkbook(source:Worksheet,item:OfficeItem,manual:O
  }
  addExtra(book,notes);
  return Buffer.from(await book.xlsx.writeBuffer({useStyles:true,useSharedStrings:true}));
+}
+
+const monthSlots=[5,12,19,26];
+export async function parentWorkbook(source:Worksheet,item:OfficeItem,manual:OfficeEdit|undefined):Promise<Buffer>{
+ const Excel=require("./exceljs.runtime.js") as typeof import("exceljs"),book=new Excel.Workbook();
+ book.creator="Supervisor Workspace";
+ const extra:Extra[]=[];
+ const weeks=item.weeks??[];
+ for(let index=0;index<weeks.length;index+=4){
+  const sheet=copyLayout(book,source,index?"家校沟通（续）":"家校沟通",32,9);
+  sheet.getCell("A1").value="家校沟通表";
+  sheet.getCell("A2").value=item.alias+" · "+item.grade+" · "+item.range.from.slice(0,7)+(index?"（续）":"");
+  for(const [cell,label] of Object.entries({A3:"时间",C3:"年级",E3:"督学日期",F3:"学生",G3:"学生情况",I3:"家长",A4:"",C4:item.grade,F4:item.alias}))sheet.getCell(cell).value=label;
+  for(const [pos,week] of weeks.slice(index,index+4).entries()){
+   const start=monthSlots[pos], label="第 "+(index+pos+1)+" 周";
+   const text=week.range.from+" 至 "+week.range.to;
+   sheet.getCell("A"+start).value=label+"学生情况";
+   sheet.getCell("A"+(start+1)).value="时间和方式";
+   sheet.getCell("A"+(start+2)).value="学习与解决方案";
+   sheet.getCell("A"+(start+5)).value="沟通记录与结果";
+   compact(sheet,"C"+start,text,extra,label+"日期");
+   compact(sheet,"C"+(start+2),[...week.learning,...week.results,...week.concerns,
+    week.review?.evaluation,week.review?.issues,week.review?.next].filter(Boolean).join("；"),extra,label+"学习与跟进依据");
+   compact(sheet,"C"+(start+5),[...week.contacts,...week.statuses].join("；"),extra,label+"已登记跟进");
+   if(!week.learning.length&&!week.results.length&&!week.contacts.length&&!week.concerns.length)sheet.getCell("C"+(start+2)).value="尚未登记";
+   if(week.contacts.length)extra.push({label:label+"沟通方式",text:"已有跟进记录，沟通方式未单独登记。"});
+   if(week.review)extra.push({label:label+"确认复盘来源",text:"第 "+week.review.revision+" 版 · "+week.review.digest});
+  }
+ }
+ extra.push({label:"资料来源",text:item.digest},{label:"总体评价",text:manual?.evaluation??item.evaluations},
+  {label:"问题分析",text:manual?.issues??item.issues},{label:"居家建议与下月计划",text:manual?.next??item.next},
+  {label:"待发送家长反馈初稿",text:manual?.feedback??item.feedback??""});
+ addExtra(book,extra);
+ return Buffer.from(await book.xlsx.writeBuffer({useStyles:true,useSharedStrings:true}));
+}
+
+export function officeWorkbook(kind:OfficeKind,source:Worksheet,item:OfficeItem,manual:OfficeEdit|undefined,at:string){
+ return kind==="parent"?parentWorkbook(source,item,manual):progressWorkbook(source,item,manual,at);
 }

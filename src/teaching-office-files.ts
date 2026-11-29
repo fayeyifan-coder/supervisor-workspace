@@ -5,7 +5,8 @@ import type { Worksheet } from "exceljs";
 import { requireExportDestination } from "./business-export-files";
 import { planId, planObject } from "./study-plans";
 import { officeDigest, officeEdits } from "./teaching-office";
-import { progressWorkbook } from "./teaching-office-workbook";
+import { officeTitles } from "./teaching-office-model";
+import { officeWorkbook } from "./teaching-office-workbook";
 import type { OfficeGenerated, OfficePreview } from "./teaching-office-model";
 import { WorkspaceFault } from "./workspace-fault";
 
@@ -56,8 +57,8 @@ export class OfficeFiles{
    const previous=draft.made.get(item.id);
    if(previous){rows.push(previous);continue;}
    try{
-    const at=new Date().toISOString(),bytes=await progressWorkbook(draft.layout,item,edits.get(item.id),at);
-    const path=await publishOfficeFile(draft.folder,(index+1)+"-"+stem(item.alias)+"-"+item.range.from+"-学习进度.xlsx",bytes);
+    const at=new Date().toISOString(),bytes=await officeWorkbook(draft.preview.kind,draft.layout,item,edits.get(item.id),at);
+    const path=await publishOfficeFile(draft.folder,(index+1)+"-"+stem(item.alias)+"-"+item.range.from+"-"+officeTitles[draft.preview.kind]+".xlsx",bytes);
     const result={id:item.id,alias:item.alias,path,sha256:officeDigest(bytes),bytes:bytes.length};
     draft.made.set(item.id,result);rows.push(result);
    }catch{

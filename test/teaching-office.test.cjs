@@ -60,3 +60,36 @@ test('preview selects only the requested students and a confirmed source never i
  assert.throws(()=>prepareOffice(stores,students,{...request,studentIds:[randomUUID()]},raw),/所选学生/);
 });
 module.exports={progressFixture};
+
+test('monthly communication uses clipped dates and preserves later week blocks',async()=>{
+ const {monthRanges,feedbackFrom}=require('../build/teaching-office-month.js');
+ const {parentWorkbook}=require('../build/teaching-office-workbook.js');
+ assert.equal(monthRanges('2027-02').length,4);
+ assert.equal(monthRanges('2026-12').length,5);
+ const ranges=monthRanges('2026-08');
+ assert.equal(ranges.length,6);
+ assert.deepEqual(ranges[0],{from:'2026-08-01',to:'2026-08-02'});
+ assert.deepEqual(ranges.at(-1),{from:'2026-08-31',to:'2026-08-31'});
+ assert.equal(monthRanges('2027-01')[0].from,'2027-01-01');
+ const book=new Workbook(), ws=book.addWorksheet('合成旧表转换结构');
+ for(let r=1;r<=32;r++)for(let c=1;c<=9;c++)ws.getCell(r,c).font={name:'Microsoft YaHei',size:10};
+ for(const cell of ['A1:I1','A2:I2','C5:I6','C7:I9','C10:I11','C12:I13','C14:I16','C17:I18',
+  'C19:I20','C21:I23','C24:I25','C26:I27','C28:I30','C31:I32'])ws.mergeCells(cell);
+ ws.getCell('F4').value='合成原样学生';
+ const src=await loadOfficeLayout(Buffer.from(await book.xlsx.writeBuffer()),'parent');
+ const weeks=ranges.map((range,i)=>({range,learning:[range.from+' · 合成事实'+i],results:[],contacts:[],concerns:[],
+   statuses:[],review:null,sources:[]}));
+ const draft=feedbackFrom(weeks);
+ assert(draft.length>=50&&draft.length<=110);
+ assert.equal(feedbackFrom([]),'');
+ const item={id:randomUUID(),alias:'合成新生',grade:'七年级',range:{from:ranges[0].from,to:ranges.at(-1).to},digest:'synthetic',facts:[],weeks,feedback:draft};
+ const output=new Workbook();await output.xlsx.load(await parentWorkbook(src,item,undefined));
+ assert.deepEqual(output.worksheets.map(s=>s.name),['家校沟通','家校沟通（续）','记录明细与来源']);
+ assert.equal(output.worksheets[0].getCell('F4').value,'合成新生');
+ assert.equal(output.worksheets[1].getCell('A12').value,'第 6 周学生情况');
+ assert.equal(output.worksheets[1].getCell('C17').value,null);
+ let displayed='';
+ output.eachSheet(sheet=>sheet.eachRow(row=>row.eachCell(cell=>{if(typeof cell.value==="string")displayed+=cell.value;})));
+ assert(displayed.includes('合成事实5'));
+ assert(!displayed.includes('合成原样学生'));
+});

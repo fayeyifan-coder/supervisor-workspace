@@ -4,6 +4,7 @@ import type { Student } from "./contracts";
 import { fingerprint, readReview, reviewRange, type ReviewView } from "./learning-week-review";
 import { planId, planObject, planString } from "./study-plans";
 import { readDetectionRevision, resolveDetectionSource } from "./student-records";
+import { monthFacts, monthRanges, feedbackFrom, monthFingerprint } from "./teaching-office-month";
 import { WorkspaceFault } from "./workspace-fault";
 import type { ManualMetric, Metric, OfficeEdit, OfficeInput, OfficeItem, OfficePreview } from "./teaching-office-model";
 
@@ -17,7 +18,7 @@ const labels: Record<string, string> = {
 
 export function officeInput(raw: unknown): OfficeInput {
  const r=planObject(raw);
- if(r.kind!=="progress"||!["prefer-confirmed","confirmed","live"].includes(String(r.source)))fail("请选择教学文档及事实来源。");
+ if((r.kind!=="progress"&&r.kind!=="parent")||!["prefer-confirmed","confirmed","live"].includes(String(r.source)))fail("请选择教学文档及事实来源。");
  let ids: string[]|null=null;
  if(r.studentIds!==null){
   if(!Array.isArray(r.studentIds)||r.studentIds.length<1||r.studentIds.length>100)fail("请选择 1 至 100 名学生。");
@@ -33,7 +34,13 @@ export function officeInput(raw: unknown): OfficeInput {
    revisions[id]=Number(revision);
   }
  }
- return {kind:"progress",range:reviewRange(r.range),source:r.source as OfficeInput["source"],studentIds:ids,revisions};
+ const range=reviewRange(r.range);
+ const kind=r.kind as OfficeInput["kind"];
+ if(kind==="parent"){
+  const weeks=monthRanges(range.from.slice(0,7));
+  if(weeks[0].from!==range.from||weeks.at(-1)!.to!==range.to)fail("家校沟通请选择完整自然月。");
+ }
+ return {kind,range,source:r.source as OfficeInput["source"],studentIds:ids,revisions};
 }
 
 function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput): OfficeItem|undefined {
@@ -42,6 +49,7 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
  const snap=input.source==="live"?undefined:selected===undefined?options[0]:options.find(row=>row.revision===selected);
  if(!snap&&(selected!==undefined&&input.source!=="live"||input.source==="confirmed"))return;
  const facts=snap?.facts??view.facts;
+ const weeks=input.kind==="parent"?monthFacts(stores,facts):undefined;
  const query=stores.ops.prepare("SELECT t.knowledge_points,b.actual_start,b.actual_end,(SELECT count(*) FROM learning_tasks s WHERE s.block_id=b.id) AS task_count FROM learning_tasks t JOIN learning_blocks b ON b.id=t.block_id WHERE t.id=? AND b.student_id=?");
  const rows=facts.facts.map(row=>{
   // Historical review facts lack these fields. Live evidence only attributes time to a single recorded chapter.
@@ -65,7 +73,8 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
   return [result.date+" · "+result.subject+" · "+check.scope+" · "+result.title+grade+"（"+(result.kind==="training"?"专项训练":"考试")+"第 "+result.revision+" 版"+(result.plan?"，方案第 "+result.plan.revision+" 版":"")+"）"];
  });
  const plans=facts.plans.map(row=>row.subject+" · "+row.content+"（第 "+row.revision+" 版）");
- return {id:student.id,alias:student.alias,grade:student.grade,range:input.range,digest:snap?.sourceDigest??fingerprint([view.sourceDigest,rows]),
+ return {id:student.id,alias:student.alias,grade:student.grade,range:input.range,digest:weeks?monthFingerprint(snap?.sourceDigest??view.sourceDigest,weeks):snap?.sourceDigest??fingerprint([view.sourceDigest,rows]),
+  ...(weeks?{weeks,feedback:feedbackFrom(weeks)}:{}),
   reviewRevision:snap?.revision??null,confirmedRevisions:options.map(row=>row.revision),outdated:Boolean(snap&&snap.sourceDigest!==view.sourceDigest),
   facts:rows,evaluations:snap?.notes.evaluation??"",issues:snap?.notes.issues??"",next:[snap?.notes.next,...rows.map(r=>r.next)].filter(Boolean).join("\n"),
   checks:[...new Set([...scores,...results])],plans};
@@ -105,7 +114,7 @@ export function officeEdits(preview:OfficePreview,raw:unknown):Map<string,Office
    seen.add(factId+"/"+key);
    return {factId,metric:key,value,unit,source:planString(metric.source,200,true)};
   });
-  output.set(id,{id,metrics,evaluation:planString(r.evaluation,4000),issues:planString(r.issues,4000),next:planString(r.next,4000)});
+  output.set(id,{id,metrics,feedback:r.feedback===undefined?undefined:planString(r.feedback,500),evaluation:planString(r.evaluation,4000),issues:planString(r.issues,4000),next:planString(r.next,4000)});
  }
  return output;
 }

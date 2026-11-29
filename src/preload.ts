@@ -53,6 +53,7 @@ const api: WorkspaceApi = {
   appendParentFollowUp: input => ipcRenderer.invoke("mvp:append-parent-follow-up", input),
   studentWriteState: () => ipcRenderer.invoke("mvp:student-write-state"),
   resolveStudentWrite: (action, requestId) => ipcRenderer.invoke("mvp:resolve-student-write", action, requestId),
+  copyOfficeFeedback: text => ipcRenderer.invoke("b6:copy-feedback",text),
   prepareOffice: input => ipcRenderer.invoke("b6:prepare-office",input),
   generateOffice: input => ipcRenderer.invoke("b6:generate-office",input),
   openOffice: (token,id) => ipcRenderer.invoke("b6:open-office",token,id),
