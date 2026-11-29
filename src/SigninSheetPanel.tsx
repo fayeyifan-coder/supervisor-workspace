@@ -4,8 +4,8 @@ import { shanghaiParts } from "./schedule-calendar";
 import { defaultSigninSlots, signinLabels, signinSourceLabels, weekendGroupingLabels, type SigninChange,
   type SigninKind, type SigninPreview, type WeekendGrouping } from "./signin-calendar";
 
-export function SigninSheetPanel({ api, students, studentId, day }: {
-  api: WorkspaceApi; students: Student[]; studentId: string; day: string;
+export function SigninSheetPanel({ api, students, studentId, day, archive }: {
+  api: WorkspaceApi; students: Student[]; studentId: string; day: string; archive?:boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<SigninKind>("weekday");
@@ -40,8 +40,9 @@ export function SigninSheetPanel({ api, students, studentId, day }: {
         if (!response.ok) setNotice({ message: response.message, error: true });
         else setResult(response.value);
       } else if (visible) {
-        const response = await api.exportSignin({input: visible.preview.input, key: visible.key, changes: edits});
+        const response = await api.exportSignin({input: visible.preview.input, key: visible.key, changes: edits,...(archive?{archive}:{})});
         if (!response.ok) setNotice({ message: response.message, error: true });
+        else if(response.value?.archiveWarning)setNotice({error:true,message:response.value.archiveWarning+" "+response.value.location});
         else if (response.value) setNotice({ error: false, message:
           `已保存 ${response.value.names} 行名单、${response.value.slots} 个预计签名位置。文件位于 ${response.value.location}` });
       }

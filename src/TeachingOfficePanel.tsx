@@ -1,8 +1,9 @@
-import {useState} from "react";
+import {useEffect,useState} from "react";
+import { SigninSheetPanel } from "./SigninSheetPanel";
 import type {Student,WorkspaceApi} from "./contracts";
 import {mondayOf,shanghaiParts,shiftDate} from "./schedule-calendar";
 import {officeTitles} from "./teaching-office-model";
-import type {OfficeKind,ManualMetric,Metric,OfficeEdit,OfficeGenerated,OfficeItem,OfficePreview,OfficeSource} from "./teaching-office-model";
+import type {OfficeKind,ManualMetric,Metric,OfficeEdit,OfficeGenerated,OfficeItem,OfficePreview,OfficeSource,OfficeArchiveView} from "./teaching-office-model";
 
 const metrics:Record<Metric,string>={duration:"章节用时",before:"学前正答率",after:"学后正答率",health:"健康度",progress:"当日进度完成率",effective:"有效占比"};
 const fallback=(item:OfficeItem):OfficeEdit=>({id:item.id,evaluation:item.evaluations,issues:item.issues,next:item.next,metrics:[],feedback:item.feedback});
@@ -10,6 +11,8 @@ const fallback=(item:OfficeItem):OfficeEdit=>({id:item.id,evaluation:item.evalua
 export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:Student[]}){
  const monday=mondayOf(shanghaiParts(Date.now()).date);
  const [range,setRange]=useState({from:monday,to:shiftDate(monday,6)}),[period,setPeriod]=useState("natural");
+ const [mode,setMode]=useState<"generate"|"signin"|"archive">("generate");
+ const [history,setHistory]=useState<OfficeArchiveView>();
  const [kind,setKind]=useState<OfficeKind>("progress"),[month,setMonth]=useState(shanghaiParts(Date.now()).date.slice(0,7));
  const [scope,setScope]=useState("active"),[ids,setIds]=useState<string[]>([]),[source,setSource]=useState<OfficeSource>("prefer-confirmed");
  const [preview,setPreview]=useState<OfficePreview>(),[edits,setEdits]=useState<Record<string,OfficeEdit>>({});
@@ -20,6 +23,24 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
  const [metric,setMetric]=useState<ManualMetric>({factId:"",metric:"before",value:"",unit:"%",source:""});
  const draft=item&&(edits[item.id]??fallback(item));
  const dirty=Object.keys(edits).length>0||metric.value!==""||metric.source!=="";
+ useEffect(()=>{if(mode==="archive")void fetchHistory();},[mode]);
+ async function fetchHistory(){
+  setBusy(true);
+  try{const r=await api.officeHistory();if(r.ok)setHistory(r.value);else setNotice(r.message);}
+  catch{setNotice("无法读取文档归档。");}finally{setBusy(false);}
+ }
+ async function archiveAction(action:"backup"|"restore"|"final"|"relink",id?:string){
+  setBusy(true);setNotice("");
+  try{
+   if(action==="backup"){
+    const result=await api.officeBackup();if(!result.ok)setNotice(result.message);else if(result.value)setNotice("已验证 "+result.value.files+" 个文件 · "+result.value.path);
+   }else if(action==="restore"){
+    const result=await api.officeRestore();if(!result.ok)setNotice(result.message);else if(result.value){await fetchHistory();setNotice("已核对 "+result.value.records+" 份文档与 "+result.value.templates+" 份模板。");}
+   }else if(id){
+    const result=await api.officeAttach(id,action);if(!result.ok)setNotice(result.message);else if(result.value)await fetchHistory();
+   }
+  }catch{setNotice("文档操作未完成，请保留原件并检查本机目录。");}finally{setBusy(false);}
+ }
  function choosePeriod(value:string){
   setPeriod(value);
   if(value!=="custom")setRange({from:shiftDate(monday,value==="work"?1:0),to:shiftDate(monday,6)});
@@ -67,7 +88,26 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
  }
  const generated=outcomes?.some(r=>r.id===item?.id&&r.path)??false;
  return <section className="schedule-page teaching-office" aria-label="教学办公" data-profile-switch-draft={dirty||busy?"":undefined}>
-  <header className="schedule-heading"><div><h1>教学办公</h1><p className="muted">{officeTitles[kind]}</p></div></header>
+  <header className="schedule-heading"><div><h1>教学办公中心</h1><p className="muted">校对、生成与本机归档</p></div></header>
+  <div className="schedule-buttons" aria-label="教学办公功能">{([["generate","生成教学文档"],["signin","生成签到表"],["archive","文档归档与备份"]] as const).map(([key,title])=><button key={key} className="secondary" type="button" disabled={busy} aria-pressed={mode===key} onClick={()=>{setMode(key);setNotice("");}}>{title}</button>)}</div>
+  {notice&&<p role="status">{notice}</p>}
+  {mode==="signin"&&<SigninSheetPanel archive api={api} students={students} studentId="" day={shanghaiParts(Date.now()).date}/>}
+  {mode==="archive"&&<section className="panel"><h2>文档归档</h2>
+   <p>此目录单独保护生成件、最终签字件与模板。SWBACK2 完整备份仅覆盖五库。请另外备份文档目录，恢复五库后可导入这份文档备份。</p>
+   <div className="schedule-buttons"><button type="button" disabled={busy} onClick={()=>void archiveAction("backup")}>独立备份文档</button>
+    <button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("restore")}>恢复文档备份</button>
+    <button type="button" className="secondary" disabled={busy} onClick={()=>void fetchHistory()}>核对文件摘要</button></div>
+   {history&&<><p className="muted">{history.location}</p>{history.unfinished>0&&<p role="alert">有 {history.unfinished} 项写入未完成，请保留现场。</p>}
+    {history.entries.length===0?<p>尚未生成或登记文档。</p>:<ul className="student-source-list">{history.entries.map(({record,path,integrity})=><li key={record.id}>
+     <strong>{record.displayName}</strong><p>{record.range.from} 至 {record.range.to} · {record.sources.length} 名 · {record.status==="final"?"已登记最终件":"确认生成"} · {integrity==="ok"?"摘要一致":integrity==="missing"?"文件缺失":"摘要不符"}</p>
+     <p className="muted">{path}</p><details><summary>版本与来源</summary><p>{record.templateVersion} · {record.templateSha256}</p><p>{record.createdAt} · SHA256 {record.sha256}</p>
+      <p>{record.sources.map(row=>students.find(s=>s.id===row.studentId)?.alias??"未找到学生").join("、")}</p>
+      <p>{record.manual.length} 份人工校对记录</p></details>
+     {integrity==="missing"?<button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("relink",record.id)}>重新定位原文件</button>:
+      <button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("final",record.id)}>登记人工编辑或签字件</button>}
+    </li>)}</ul>}</>}
+  </section>}
+  <div hidden={mode!=="generate"}>
   <form className="panel" onSubmit={e=>{e.preventDefault();void prepare();}}>
    <fieldset className="schedule-fields" disabled={busy}>
     <label>文档<select value={kind} onChange={e=>setKind(e.target.value as OfficeKind)}>{Object.entries(officeTitles).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
@@ -84,7 +124,6 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
    {kind==="parent"&&<p className="muted">机构旧 XLS 请在 Excel 或 WPS 中另存为本机 XLSX 副本，保留原件。</p>}
    <button type="submit" disabled={busy}>{kind==="plan"?"查看执行版本":"选择本机模板并预览"}</button>
   </form>
-  {notice&&<p role="alert">{notice}</p>}
   {preview&&<section className="panel">
    <header className="schedule-form-heading"><h2>逐份核对</h2><span>{preview.items.length} 份可生成 · {preview.skipped.length} 份待补</span></header>
    {preview.skipped.length>0&&<ul>{preview.skipped.map(r=><li key={r.id}>{r.alias} · {r.message}</li>)}</ul>}
@@ -135,5 +174,6 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
    {outcomes.map(row=><li key={row.id}>{row.alias} · {row.path??row.message}
     {row.path&&<button type="button" className="secondary" onClick={()=>void show(row.id)}>打开文档</button>}</li>)}
   </ul></section>}
+  </div>
  </section>;
 }

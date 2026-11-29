@@ -38,3 +38,8 @@ sw-business-export-*/
 business-data.*
 export-manifest.json
 export.complete
+
+# Teaching office private output and archives
+teaching-documents/
+sw-teaching-*/
+sw-office-backup-*/

@@ -13,6 +13,7 @@ export const channels = {
   parentFollowUp: "mvp:parent-follow-up",
   createParentConcern: "mvp:create-parent-concern",
   appendParentFollowUp: "mvp:append-parent-follow-up",
+  officeHistory:"b6:history",officeBackup:"b6:backup",officeRestore:"b6:restore",officeAttach:"b6:attach",
   copyOfficeFeedback: "b6:copy-feedback",
   prepareOffice: "b6:prepare-office", generateOffice: "b6:generate-office", openOffice: "b6:open-office",
   studentRecordVersion: "mvp:student-record-version",
@@ -211,7 +212,7 @@ export interface WorkspaceApi {
   studyPlanSource(studentId:string,id:string): Promise<Result<{metadata: import("./study-plan-model").PlanSource;cells:import("./study-plan-model").PlanSourceCell[]}>>;
   exportStudyPlanSource(studentId:string,id:string): Promise<Result<string|null>>;
   previewSignin(input: import("./signin-calendar").SigninInput): Promise<Result<{preview: import("./signin-calendar").SigninPreview; key: string}>>;
-  exportSignin(input: {input: import("./signin-calendar").SigninInput; key: string; changes: import("./signin-calendar").SigninChange[]}): Promise<Result<import("./signin-calendar").SigninResult | null>>;
+  exportSignin(input: {input: import("./signin-calendar").SigninInput; key: string; changes: import("./signin-calendar").SigninChange[]; archive?:boolean}): Promise<Result<import("./signin-calendar").SigninResult | null>>;
   prepareBusinessExport(input: {includeSourceText: boolean}): Promise<Result<import("./business-export").BusinessExportPreview>>;
   writeBusinessExport(token: string): Promise<Result<import("./business-export").BusinessExportResult | null>>;
   cancelBusinessExport(token: string): Promise<Result<null>>;
@@ -249,6 +250,10 @@ export interface WorkspaceApi {
   resolveStudentWrite(action: StudentWriteAction, requestId?: string): Promise<Result<null>>;
   prepareOffice(input: import("./teaching-office-model").OfficeInput):Promise<Result<import("./teaching-office-model").OfficePreview|null>>;
   generateOffice(input: import("./teaching-office-model").OfficeWrite):Promise<Result<import("./teaching-office-model").OfficeGenerated[]|null>>;
+  officeHistory():Promise<Result<import("./teaching-office-model").OfficeArchiveView>>;
+  officeBackup():Promise<Result<{path:string;files:number;sha256:string}|null>>;
+  officeRestore():Promise<Result<{records:number;templates:number}|null>>;
+  officeAttach(id:string,mode:"final"|"relink"):Promise<Result<true|null>>;
   copyOfficeFeedback(text:string):Promise<Result<null>>;
   openOffice(token:string, id:string):Promise<Result<null>>;
   studentRecordVersion(): Promise<Result<number>>;

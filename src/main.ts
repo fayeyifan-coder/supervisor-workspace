@@ -21,8 +21,9 @@ import { getDailyContext } from "./learning-daily";
 import { DailyDrafts } from "./learning-drafts";
 import { readTracking } from "./learning-tracking";
 import { readReview } from "./learning-week-review";
-import { officeInput, prepareOffice } from "./teaching-office";
+import { officeDigest, officeInput, prepareOffice } from "./teaching-office";
 import { loadOfficeLayout } from "./teaching-office-workbook";
+import { OfficeArchive } from "./teaching-office-archive";
 import { OfficeFiles } from "./teaching-office-files";
 import {applyBackupPageLimit,readBackupCapacity} from "./backup-capacity";
 import { readWeeklyManagement } from "./learning-week-overview";
@@ -485,7 +486,8 @@ async function start(owner: string, profile: string, state: ActivationState, ope
 
   const recoveryFiles = protectionFiles();
   const businessPlans = new BusinessExportPlans();
-  const office = new OfficeFiles();
+  const officeArchive=new OfficeArchive(join(profile,"teaching-documents"));
+  const office=new OfficeFiles(officeArchive);
   const businessFiles = new BusinessExportFiles(app.isPackaged ? join(process.resourcesPath, "recovery-io.exe") : join(__dirname, "recovery-io.exe"));
   const exportContext = () => profile + "|" + window.webContents.id;
   const exportForbiddenRoots = () => [owner, dirname(app.getPath("exe")), app.getAppPath(),
@@ -671,7 +673,8 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     if (!store?.flexibilityEnabled || !m1 || state.pending || operationsPending.state().kind !== "empty") {
       throw new WorkspaceFault("recovery", "请先核对未决教务操作，再导出签到表。");
     }
-    const { input, changes, key } = scheduleObject(raw);
+    const { input, changes, key, archive } = scheduleObject(raw);
+    if(archive!==undefined&&typeof archive!=="boolean")throw new WorkspaceFault("invalid","签到表归档选项无效。");
     const students = m1.students();
     const preview = readSigninPlan(store, students, input);
     if (key !== signinPlanKey(preview)) throw new WorkspaceFault("conflict", "预计名单已变化，请重新预览并核对。");
@@ -688,8 +691,18 @@ async function start(owner: string, profile: string, state: ActivationState, ope
       throw new WorkspaceFault("invalid", "请选择正式档案和程序以外的导出位置。");
     }
     requireExportDestination(dirname(output), exportForbiddenRoots());
-    const content = await signinWorkbook(await loadSigninTemplate(source.filePaths[0]), preview);
-    return writeSigninFile(output, content, preview, exportForbiddenRoots());
+    const template=await loadSigninTemplate(source.filePaths[0]);
+    const content=await signinWorkbook(template,preview);
+    const result=await writeSigninFile(output,content,preview,exportForbiddenRoots());
+    if(!archive)return result;
+    try{
+      const ids=[...new Set(preview.groups.flatMap(group=>group.members.map(row=>row.studentId)))];
+      const record=await officeArchive.save({kind:"signin",format:"xlsx",displayName:basename(output),status:"generated",
+        createdAt:new Date().toISOString(),templateVersion:"Batch 3 签到版式",templateSha256:officeDigest(template),
+        range:{from:preview.dates[0],to:preview.dates.at(-1)!},sources:ids.map(studentId=>({studentId,digest:signinPlanKey(preview),reviewRevision:null})),
+        manual:[],signinChanges:changes as import("./signin-calendar").SigninChange[]},content,template);
+      return {...result,archiveId:record.id};
+    }catch{return {...result,archiveWarning:"签到表已输出，本机归档失败，请保留导出文件。"};}
   }));
   handle(channels.prepareOffice,(event,raw:unknown)=>protect(event,async()=>{
     if(m1Version<16||!database||!operations||!workLog)throw new WorkspaceFault("invalid","教学办公需要 v16 或更新档案。");
@@ -707,7 +720,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     const bytes=await loadSigninTemplate(choice.filePaths[0]),layout=await loadOfficeLayout(bytes,input.kind);
     const preview=prepareOffice({m1:database.protectionConnection(),ops:operations.protectionConnection(),work:workLog.protectionConnection()},
      database.students(),input,bytes);
-    office.set(preview,layout);
+    office.set(preview,layout,bytes);
     return preview;
   }));
   handle(channels.generateOffice,(event,raw:unknown)=>protect(event,async()=>{
@@ -729,9 +742,30 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     return null;
   }));
   handle(channels.openOffice,(event,token:unknown,id:unknown)=>protect(event,async()=>{
-    const path=office.file(token,id);
+    const path=await office.file(token,id);
     if(await shell.openPath(path))throw new WorkspaceFault("failed","无法打开生成的文件，请检查本机 Excel 或 WPS。");
     return null;
+  }));
+  handle(channels.officeHistory,event=>protect(event,()=>officeArchive.list()));
+  handle(channels.officeBackup,event=>protect(event,async()=>{
+    const destination=await dialog.showOpenDialog(window,{title:"选择本机文档独立备份目录",properties:["openDirectory"],defaultPath:production?.exports});
+    if(destination.canceled)return null;
+    return officeArchive.backup(destination.filePaths[0],exportForbiddenRoots());
+  }));
+  handle(channels.officeRestore,event=>protect(event,async()=>{
+    const source=await dialog.showOpenDialog(window,{title:"选择已完成的教学文档独立备份目录",properties:["openDirectory"]});
+    if(source.canceled)return null;
+    if(!database)throw new WorkspaceFault("recovery","当前学生档案不可用。");
+    return officeArchive.restore(source.filePaths[0],new Set(database.students().map(s=>s.id)));
+  }));
+  handle(channels.officeAttach,(event,id:unknown,mode:unknown)=>protect(event,async()=>{
+    if(mode!=="final"&&mode!=="relink")throw new WorkspaceFault("invalid","未知文档操作。");
+    planId(id);
+    const source=await dialog.showOpenDialog(window,{title:mode==="final"?"选择人工编辑或签字后的最终件":"选择同一摘要的原文件",properties:["openFile"],filters:[{name:"Office 文档",extensions:["xlsx","docx"]}]});
+    if(source.canceled)return null;
+    const local=source.filePaths[0];
+    if(mode==="final")await officeArchive.attachFinal(id,local);else await officeArchive.relink(id,local);
+    return true;
   }));
   handle(channels.prepareBusinessExport, (event, input: {includeSourceText: boolean}) => protect(event, async () => {
     if (!input || typeof input.includeSourceText !== "boolean" || Object.keys(input).join(",") !== "includeSourceText") throw new WorkspaceFault("invalid", "请选择本次全量导出范围。");

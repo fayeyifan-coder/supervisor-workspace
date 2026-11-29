@@ -23,7 +23,7 @@ export interface OfficeMonthWeek {
 export interface OfficeItem {
  weeks?:OfficeMonthWeek[]; feedback?:string;
  planChoices?:{planId:string;revision:number;title:string;effectiveOn:string}[];
- selectedPlan?:PlanVersion;
+ selectedPlan?:PlanVersion; selectedPlanId?:string;
  attendance?:{count:number;minutes:number|null};
  progress?:{planned:number;executed:number;completed:number;skipped:number;uncertain:number};
  contacts?:string[];
@@ -35,5 +35,13 @@ export interface OfficePreview {
  token: string; kind: OfficeKind; templateSha256: string; items: OfficeItem[];
  skipped: { id: string; alias: string; message: string }[];
 }
-export interface OfficeGenerated { id: string; alias: string; path?: string; message?: string; sha256?: string; bytes?: number }
+export interface OfficeGenerated { id: string; alias: string; path?: string; archiveId?:string; message?: string; sha256?: string; bytes?: number }
 export interface OfficeWrite { token: string; edits: OfficeEdit[] }
+
+export interface OfficeDocumentRecord {
+ schema:1; id:string; kind:OfficeKind|"signin"; format:"xlsx"|"docx"; status:"generated"|"final"; previousId?:string; displayName:string;
+ range:ReviewRange; templateVersion:string; templateSha256:string; createdAt:string; bytes:number; sha256:string; manual:OfficeEdit[]; signinChanges?:import("./signin-calendar").SigninChange[];
+ sources:{studentId:string;digest:string;reviewRevision:number|null;planId?:string;planRevision?:number}[];
+}
+export interface OfficeArchiveEntry {record:OfficeDocumentRecord;integrity:"ok"|"missing"|"mismatch";path:string}
+export interface OfficeArchiveView {location:string;entries:OfficeArchiveEntry[];unfinished:number}

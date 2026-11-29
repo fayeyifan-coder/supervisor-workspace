@@ -62,7 +62,7 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
   const plan=list.find(row=>row.planId===choice?.planId&&row.version.revision===choice?.revision);
   return {id:student.id,alias:student.alias,grade:student.grade,range:input.range,
    digest:plan?fingerprint(plan):"",reviewRevision:null,confirmedRevisions:[],outdated:false,facts:[],plans:[],checks:[],evaluations:"",issues:"",next:"",
-   planChoices:list.map(row=>({planId:row.planId,revision:row.version.revision,title:row.version.fields.title,effectiveOn:row.version.effectiveOn})),selectedPlan:plan?.version};
+   planChoices:list.map(row=>({planId:row.planId,revision:row.version.revision,title:row.version.fields.title,effectiveOn:row.version.effectiveOn})),selectedPlan:plan?.version,selectedPlanId:plan?.planId};
  }
  const options=view.history.filter(row=>row.state==="confirmed");
  const selected=input.revisions?.[student.id];

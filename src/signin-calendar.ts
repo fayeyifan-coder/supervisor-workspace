@@ -15,7 +15,7 @@ export interface SigninPreview {
   warnings: { alias: string; date: string; time: string; reason: string }[];
 }
 export interface SigninChange { group: number; studentId: string; date: string; include: boolean }
-export interface SigninResult { location: string; names: number; slots: number }
+export interface SigninResult { location: string; names: number; slots: number; archiveId?:string; archiveWarning?:string }
 export const signinLabels: Record<SigninKind, string> = {
   weekday: "工作日周签到表", saturday: "周六月签到表", sunday: "周日月签到表",
 };

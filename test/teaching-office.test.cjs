@@ -121,3 +121,64 @@ test('execution Word output preserves version and all source paragraphs as edita
  assert(xml.includes('第 7 版'));assert(xml.includes('&lt;执行&gt;'));assert(xml.includes('合成可编辑学习任务'));
  assert(xml.includes('第5周'));
 });
+
+test('draft batch retries partial archive failure without duplicating successful records',async t=>{
+ const fs=require('node:fs/promises'),os=require('node:os'),p=require('node:path'),{OfficeArchive}=require('../build/teaching-office-archive.js');
+ const {OfficeFiles}=require('../build/teaching-office-files.js');
+ const dir=await fs.mkdtemp(p.join(os.tmpdir(),'office-retry-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const f=exportFixture(t,20,16),students=f.m1.students(),stores={m1:f.m1.protectionConnection(),ops:f.operations.protectionConnection(),work:f.work.protectionConnection()};
+ const {validateProtection}=require('../build/offline-protection.js');
+ const before=validateProtection(f.capture()).images;
+ const template=await progressFixture(),layout=await loadOfficeLayout(template,'progress');
+ const preview=prepareOffice(stores,students,{kind:'progress',source:'live',range:{from:'2026-11-23',to:'2026-11-29'},studentIds:null},template);
+ const archive=new OfficeArchive(p.join(dir,'归档')),files=new OfficeFiles(archive);
+ const original=archive.save.bind(archive);
+ let injected=false;
+ archive.save=async (entry,...args)=>{
+  if(!injected&&entry.sources[0].studentId===preview.items[1].id){injected=true;throw Error('synthetic transient write failure');}
+  return original(entry,...args);
+ };
+ files.set(preview,layout,template);
+ const first=await files.generate({token:preview.token,edits:[]},dir,[]);
+ assert.equal(first.filter(row=>row.path).length,19);
+ const again=await files.generate({token:preview.token,edits:[]},undefined,[]);
+ assert.equal(again.filter(row=>row.path).length,20);
+ assert.equal(again[0].sha256,first[0].sha256);
+ assert.equal((await archive.list()).entries.length,20);
+ await files.generate({token:preview.token,edits:[]},undefined,[]);
+ assert.equal((await archive.list()).entries.length,20);
+ assert.deepEqual(validateProtection(f.capture()).images,before);
+ await assert.rejects(files.generate({token:randomUUID(),edits:[]},dir,[]),/预览已变化/);
+});
+
+test('archive retains final versions and detects missing, tampered and unrelated backups',async t=>{
+ const fs=require('node:fs/promises'),os=require('node:os'),p=require('node:path'),{OfficeArchive}=require('../build/teaching-office-archive.js');
+ const {officeDigest}=require('../build/teaching-office.js');
+ const dir=await fs.mkdtemp(p.join(os.tmpdir(),'office-restore-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const source=new OfficeArchive(p.join(dir,'文档')),template=await progressFixture(),student=randomUUID();
+ const original=await source.save({status:'generated',kind:'progress',format:'xlsx',displayName:'合成验收表.xlsx',
+  range:{from:'2026-11-23',to:'2026-11-29'},templateVersion:'合成模板',templateSha256:officeDigest(template),createdAt:'2026-11-29T00:00:00Z',
+  sources:[{studentId:student,digest:'synthetic',reviewRevision:2}],manual:[]},template,template);
+ const path=(await source.list()).entries[0].path;
+ const amended=p.join(dir,'独立人工校对.xlsx');await fs.writeFile(amended,Buffer.concat([template,Buffer.from('synthetic final bytes')]));
+ const final=await source.attachFinal(original.id,amended);
+ assert.equal(final.previousId,original.id);
+ assert.notEqual(final.sha256,original.sha256);
+ await fs.unlink(path);
+ assert.equal((await source.list()).entries.find(row=>row.record.id===original.id).integrity,'missing');
+ await assert.rejects(source.backup(dir,[]),/缺失/);
+ await assert.rejects(source.relink(original.id,amended),/摘要不同/);
+ const originalCopy=p.join(dir,'同一摘要.xlsx');await fs.writeFile(originalCopy,template);
+ await source.relink(original.id,originalCopy);
+ const backup=await source.backup(dir,[]);
+ assert.equal(backup.files,5);
+ const dest=new OfficeArchive(p.join(dir,'独立恢复'));
+ await assert.rejects(dest.restore(backup.path,new Set()),/学生身份/);
+ assert.deepEqual(await dest.restore(backup.path,new Set([student])),{records:2,templates:1});
+ assert.deepEqual(await dest.restore(backup.path,new Set([student])),{records:2,templates:1});
+ assert.equal((await dest.list()).entries.length,2);
+ await fs.appendFile(p.join(backup.path,'doc-'+final.id,'document.xlsx'),'synthetic changed byte');
+ await assert.rejects(dest.restore(backup.path,new Set([student])),/摘要/);
+});

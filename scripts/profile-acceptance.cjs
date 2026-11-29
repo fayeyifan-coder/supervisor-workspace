@@ -12,7 +12,7 @@ const exe = fs.realpathSync.native(resolve(exeArg));
 assert(!/^D:\\SupervisorWorkspace\\/i.test(exe));
 assert.equal(process.platform, 'win32');
 const output = resolve(outputArg); fs.mkdirSync(output, { recursive: true });
-const profile = (mode === 'legacy' ? 'phase2-legacy-' : mode === 'student-management' ? 'sw-services-v8-management-' : mode === 'batch3' ? 'sw-services-v10-batch3-' : mode === 'batch4' ? 'sw-services-v13-batch4-' : mode === 'batch5' ? 'sw-services-v16-batch5-' : 'sw-services-v6-phase2-') + randomUUID().replaceAll('-', '');
+const profile = (mode === 'legacy' ? 'phase2-legacy-' : mode === 'student-management' ? 'sw-services-v8-management-' : mode === 'batch3' ? 'sw-services-v10-batch3-' : mode === 'batch4' ? 'sw-services-v13-batch4-' : mode === 'batch6' ? 'sw-services-v16-batch6-' : mode === 'batch5' ? 'sw-services-v16-batch5-' : 'sw-services-v6-phase2-') + randomUUID().replaceAll('-', '');
 const owner = mode === 'legacy' ? join('D:\\Codex-Development\\Temp',profile) : join('D:\\Codex-Development\\Temp\\sw-student-services-profiles', profile);
 assert(!fs.existsSync(owner));
 const E = "process.mainModule.require('electron')", W = E + '.BrowserWindow.getAllWindows()[0]';
@@ -69,6 +69,10 @@ async function choose(alias) { await ui('Array.from(document.querySelectorAll("a
 async function profileShot(name) { await main(W+'.setSize(1100,1000);true');await ui('window.scrollTo(0,0);true');await delay(120);await main(W+'.capturePage().then(i=>process.mainModule.require("node:fs").writeFileSync('+JSON.stringify(join(output,name))+',i.toPNG())).then(()=>true)'); }
 (async()=>{
  await launch();
+ if (mode === 'batch6') {
+  evidence.batch6=await require('./office-batch6-acceptance.cjs')({main,ui,api,ok,wait,click,profileShot,E,output});
+  await close();evidence.completed=true;fs.writeFileSync(join(output,'acceptance.json'),JSON.stringify(evidence,null,2));return;
+ }
  if (mode === 'batch5') {
   evidence.batch5=await require('./learning-batch5-acceptance.cjs')({main,ui,api,ok,wait,click,profileShot,E,output,reopen:async()=>{await close();await launch();}});
   await close();evidence.completed=true;fs.writeFileSync(join(output,'acceptance.json'),JSON.stringify(evidence,null,2));return;
@@ -132,7 +136,3 @@ async function profileShot(name) { await main(W+'.setSize(1100,1000);true');awai
  await choose(a.alias);await profileShot('candidate-final.png');evidence.counts={students:ok(await api('students')).length,concerns:ok(await api('parentFollowUp',a.id)).concerns.length,history:ok(await api('history',a.id)).length,sources:ok(await api('studentIntakeHistory',a.id)).entries.length};
  await close();evidence.completed=true;fs.writeFileSync(join(output,'acceptance.json'),JSON.stringify(evidence,null,2));console.log(JSON.stringify({completed:true,navigation:evidence.navigation,cases:evidence.cases,performance:evidence.performance}));
 })().catch(e=>{evidence.error=e.stack;fs.writeFileSync(join(output,'acceptance.json'),JSON.stringify(evidence,null,2));console.error(e);if(child)child.kill();process.exitCode=1;});
-
-
-
-
