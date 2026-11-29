@@ -1,0 +1,123 @@
+import {useState} from "react";
+import type {Student,WorkspaceApi} from "./contracts";
+import {mondayOf,shanghaiParts,shiftDate} from "./schedule-calendar";
+import type {ManualMetric,Metric,OfficeEdit,OfficeGenerated,OfficeItem,OfficePreview,OfficeSource} from "./teaching-office-model";
+
+const metrics:Record<Metric,string>={duration:"章节用时",before:"学前正答率",after:"学后正答率",health:"健康度",progress:"当日进度完成率",effective:"有效占比"};
+const fallback=(item:OfficeItem):OfficeEdit=>({id:item.id,evaluation:item.evaluations,issues:item.issues,next:item.next,metrics:[]});
+
+export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:Student[]}){
+ const monday=mondayOf(shanghaiParts(Date.now()).date);
+ const [range,setRange]=useState({from:monday,to:shiftDate(monday,6)}),[period,setPeriod]=useState("natural");
+ const [scope,setScope]=useState("active"),[ids,setIds]=useState<string[]>([]),[source,setSource]=useState<OfficeSource>("prefer-confirmed");
+ const [preview,setPreview]=useState<OfficePreview>(),[edits,setEdits]=useState<Record<string,OfficeEdit>>({});
+ const [revisions,setRevisions]=useState<Record<string,number>>({});
+ const [outcomes,setOutcomes]=useState<OfficeGenerated[]>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+ const [active,setActive]=useState<string>(),item=preview?.items.find(row=>row.id===active);
+ const [metric,setMetric]=useState<ManualMetric>({factId:"",metric:"before",value:"",unit:"%",source:""});
+ const draft=item&&(edits[item.id]??fallback(item));
+ const dirty=Object.keys(edits).length>0||metric.value!==""||metric.source!=="";
+ function choosePeriod(value:string){
+  setPeriod(value);
+  if(value!=="custom")setRange({from:shiftDate(monday,value==="work"?1:0),to:shiftDate(monday,6)});
+ }
+ function allowReset(){
+  return !dirty||window.confirm("重新预览将清除这次未确认的人工调整。");
+ }
+ async function prepare(){
+  if(!allowReset())return;
+  setBusy(true);setNotice("");
+  try{
+   const r=await api.prepareOffice({kind:"progress",range,source,studentIds:scope==="active"?null:ids,revisions});
+   if(!r.ok){setNotice(r.message);return;}
+   if(!r.value)return;
+   setPreview(r.value);setEdits({});setOutcomes(undefined);setActive(r.value.items[0]?.id);setMetric(old=>({...old,factId:"",value:"",source:""}));
+  }catch{setNotice("无法准备教学文档。");}
+  finally{setBusy(false);}
+ }
+ async function generate(){
+  if(!preview)return;
+  if(metric.value||metric.source){setNotice("请先添加或清除未确认的手填指标。");return;}
+  setBusy(true);setNotice("");
+  try{
+   const r=await api.generateOffice({token:preview.token,edits:Object.values(edits)});
+   if(!r.ok){setNotice(r.message);return;}
+   if(!r.value)return;
+   setOutcomes(r.value);
+   if(r.value.every(row=>row.path))setEdits({});
+  }catch{setNotice("生成中断，请重试本次预览。");}
+  finally{setBusy(false);}
+ }
+ function patch(values:Partial<OfficeEdit>){
+  if(!item||!draft)return;
+  setEdits(previous=>({...previous,[item.id]:{...draft,...values}}));
+ }
+ function changeMetric(kind:Metric){
+  setMetric(m=>({...m,metric:kind,unit:kind==="duration"?"分钟":kind==="health"?"":"%"}));
+ }
+ async function show(id:string){
+  if(!preview)return;
+  try{const result=await api.openOffice(preview.token,id);if(!result.ok)setNotice(result.message);}
+  catch{setNotice("无法打开文档。");}
+ }
+ const generated=outcomes?.some(r=>r.id===item?.id&&r.path)??false;
+ return <section className="schedule-page teaching-office" aria-label="教学办公" data-profile-switch-draft={dirty||busy?"":undefined}>
+  <header className="schedule-heading"><div><h1>教学办公</h1><p className="muted">个人每周学习进度表</p></div></header>
+  <form className="panel" onSubmit={e=>{e.preventDefault();void prepare();}}>
+   <fieldset className="schedule-fields" disabled={busy}>
+    <label>学生范围<select value={scope} onChange={e=>{setScope(e.target.value);setIds([]);}}><option value="active">全部正常跟进</option><option value="one">单个学生</option><option value="many">自选学生</option></select></label>
+    {scope==="one"&&<label>学生<select required value={ids[0]??""} onChange={e=>setIds([e.target.value])}><option value="">请选择</option>{students.map(s=><option key={s.id} value={s.id}>{s.alias}</option>)}</select></label>}
+    {scope==="many"&&<label>学生（可多选）<select required multiple value={ids} onChange={e=>setIds(Array.from(e.target.selectedOptions,o=>o.value))}>{students.map(s=><option key={s.id} value={s.id}>{s.alias}</option>)}</select></label>}
+    <label>日期口径<select value={period} onChange={e=>choosePeriod(e.target.value)}><option value="natural">自然周</option><option value="work">机构工作周</option><option value="custom">自选范围</option></select></label>
+    <label>起始日期<input type="date" required readOnly={period!=="custom"} value={range.from} onChange={e=>setRange({...range,from:e.target.value})}/></label>
+    <label>结束日期<input type="date" required readOnly={period!=="custom"} value={range.to} onChange={e=>setRange({...range,to:e.target.value})}/></label>
+    <label>学习事实来源<select value={source} onChange={e=>setSource(e.target.value as OfficeSource)}><option value="prefer-confirmed">优先已确认复盘</option><option value="confirmed">仅使用已确认复盘</option><option value="live">实时事实</option></select></label>
+   </fieldset>
+   <button type="submit" disabled={busy}>选择本机模板并预览</button>
+  </form>
+  {notice&&<p role="alert">{notice}</p>}
+  {preview&&<section className="panel">
+   <header className="schedule-form-heading"><h2>逐份核对</h2><span>{preview.items.length} 份可生成 · {preview.skipped.length} 份待补</span></header>
+   {preview.skipped.length>0&&<ul>{preview.skipped.map(r=><li key={r.id}>{r.alias} · {r.message}</li>)}</ul>}
+   {preview.items.length>0&&<div className="schedule-buttons">
+    <label>查看学生<select value={active} disabled={busy} onChange={e=>{setActive(e.target.value);setMetric(m=>({...m,factId:""}));}}>{preview.items.map(row=><option value={row.id} key={row.id}>{row.alias}</option>)}</select></label>
+    <button type="button" disabled={busy} onClick={()=>void generate()}>{outcomes?"重试未生成文档":"确认批量生成"}</button>
+    <button type="button" className="secondary" disabled={busy} onClick={()=>{if(allowReset()){setPreview(undefined);setEdits({});setOutcomes(undefined);setMetric(m=>({...m,value:"",source:""}));}}}>关闭预览</button>
+   </div>}
+   {item&&draft&&<div>
+    <p>{item.alias} · {item.grade} · {item.range.from} 至 {item.range.to} · {item.reviewRevision?"已确认复盘第 "+item.reviewRevision+" 版":"实时事实"}</p>
+    {item.outdated&&<p className="notice pending">这份已确认复盘与实时事实有差异。请核对后选择来源。</p>}
+    {item.confirmedRevisions.length>1&&<label>下次预览使用的确认版本<select disabled={busy} value={revisions[item.id]??item.reviewRevision??""} onChange={e=>{const next={...revisions};if(e.target.value)next[item.id]=Number(e.target.value);else delete next[item.id];setRevisions(next);}}>
+     <option value="">最新确认版</option>{item.confirmedRevisions.map(r=><option key={r} value={r}>第 {r} 版</option>)}</select></label>}
+    {item.facts.length===0?<p>当前范围尚未登记学习事实。</p>:<div className="office-table-scroll"><table className="office-facts"><thead><tr><th>日期</th><th>章节与知识点</th><th>章节用时</th><th>教学完成</th><th>观察与干预</th></tr></thead>
+     <tbody>{item.facts.map(row=><tr key={row.id}><td>{row.date}</td><td>{[row.subject,row.content,row.topic].filter(Boolean).join(" · ")}</td><td>{row.minutes===null?"未登记":row.minutes+" 分钟"}</td><td>{row.completion}</td><td>{[row.tags.join("、"),row.issue,row.intervention].filter(Boolean).join(" · ")||"未登记"}</td></tr>)}</tbody></table></div>}
+    {item.checks.length>0&&<p>检测与成绩 · {item.checks.join("；")}</p>}
+    <fieldset className="schedule-fields" disabled={busy||generated}>
+     <legend>人工校对</legend>
+     <label>评价<textarea rows={2} maxLength={4000} value={draft.evaluation} onChange={e=>patch({evaluation:e.target.value})}/></label>
+     <label>问题与干预<textarea rows={2} maxLength={4000} value={draft.issues} onChange={e=>patch({issues:e.target.value})}/></label>
+     <label>下周学习目标与计划<textarea rows={2} maxLength={4000} value={draft.next} onChange={e=>patch({next:e.target.value})}/></label>
+    </fieldset>
+    {item.facts.length>0&&<details><summary>手填真实指标</summary>
+     <fieldset className="schedule-fields" disabled={busy||generated}>
+      <label>学习记录<select value={metric.factId} onChange={e=>setMetric({...metric,factId:e.target.value})}><option value="">请选择</option>{item.facts.map(row=><option key={row.id} value={row.id}>{row.date} {row.content}</option>)}</select></label>
+      <label>指标<select value={metric.metric} onChange={e=>changeMetric(e.target.value as Metric)}>{Object.entries(metrics).map(([key,value])=><option key={key} value={key}>{value}</option>)}</select></label>
+      <label>数值<input value={metric.value} inputMode="decimal" onChange={e=>setMetric({...metric,value:e.target.value})}/></label>
+      <label>单位<input value={metric.unit} onChange={e=>setMetric({...metric,unit:e.target.value})}/></label>
+      <label>真实来源<input maxLength={200} value={metric.source} onChange={e=>setMetric({...metric,source:e.target.value})}/></label>
+      <button type="button" disabled={!metric.factId||!metric.value||!metric.unit||!metric.source} onClick={()=>{
+       patch({metrics:[...draft.metrics.filter(row=>row.factId!==metric.factId||row.metric!==metric.metric),metric]});
+       setMetric({...metric,value:"",source:""});
+      }}>加入手填指标</button>
+      <button type="button" className="secondary" onClick={()=>setMetric({...metric,value:"",source:""})}>清除未确认指标</button>
+     </fieldset>
+     {draft.metrics.map(row=><p key={row.factId+"/"+row.metric}>{metrics[row.metric]} {row.value}{row.unit} · {row.source} <button type="button" disabled={busy||generated} onClick={()=>patch({metrics:draft.metrics.filter(m=>m!==row)})}>移除此项</button></p>)}
+    </details>}
+   </div>}
+  </section>}
+  {outcomes&&<section className="panel"><h2>生成结果</h2><p className="muted">可在 Excel 或 WPS 中使用 Ctrl+P 查看打印预览。</p><ul>
+   {outcomes.map(row=><li key={row.id}>{row.alias} · {row.path??row.message}
+    {row.path&&<button type="button" className="secondary" onClick={()=>void show(row.id)}>打开文档</button>}</li>)}
+  </ul></section>}
+ </section>;
+}

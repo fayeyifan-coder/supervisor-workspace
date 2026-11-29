@@ -128,3 +128,11 @@ dd { margin: 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
 .business-export-table th, .business-export-table td { padding: .65rem; border-bottom: 1px solid #d5dfd8; text-align: left; vertical-align: top; }
 .business-export-source { display: flex; gap: .5rem; align-items: flex-start; margin: 1rem 0; }
 .business-export-source input { width: 1.1rem; height: 1.1rem; flex: 0 0 auto; }
+
+.teaching-office .panel { margin-bottom: 1rem; }
+.office-table-scroll { overflow-x: auto; }
+.office-facts { width: 100%; border-collapse: collapse; margin: .75rem 0; text-align: left; }
+.office-facts th, .office-facts td { border-bottom: 1px solid #d7ddd4; padding: .65rem .4rem; vertical-align: top; }
+.office-facts th:first-child { min-width: 7rem; }
+.teaching-office fieldset { border: 0; min-width: 0; }
+.teaching-office details { margin: .75rem 0; }

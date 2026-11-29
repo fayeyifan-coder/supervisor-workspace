@@ -27,6 +27,7 @@ import { StudentLifecyclePanel } from "./StudentLifecyclePanel";
 import { StudentOverview } from "./StudentOverview";
 import { lifecycleLabels, type LifecycleChange, type LifecycleStatus } from "./student-lifecycle";
 import { studentRecordDefinitions, type StudentRecordKind } from "./student-records";
+import { TeachingOfficePanel } from "./TeachingOfficePanel";
 import "./styles.css";
 
 declare global {
@@ -153,7 +154,7 @@ function App() {
   }, [api]);
   const [students, setStudents] = useState<Student[]>();
   const [scheduleEnabled, setScheduleEnabled] = useState<boolean>();
-  const [page, setPage] = useState<"schedule" | "board" | "students" | "plan-board" | "learning-board">("schedule");
+  const [page, setPage] = useState<"schedule" | "board" | "students" | "plan-board" | "learning-board" | "teaching-office">("schedule");
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [protectionBusy, setProtectionBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
@@ -450,6 +451,8 @@ function App() {
           workspaceInfo?.mode === "synthetic" ? "合成验收 · 仅用虚构学生" : "档案模式待确认"}</span>
         <button className="secondary" type="button" aria-expanded={protectionOpen} aria-controls="data-export-center"
           disabled={protectionBusy || exportBusy} onClick={() => setProtectionOpen(open => !open)}>数据导出与备份</button>
+        {studentRecordVersion>=16&&students&&<button type="button" className="secondary" aria-current={page==="teaching-office"?"page":undefined}
+          disabled={locked||editorBusy||intakeOpen} onClick={()=>navigate("teaching-office")}>教学办公</button>}
         {studentRecordVersion>=16&&students&&<button type="button" className="secondary" aria-current={page==="learning-board"&&!learning?"page":undefined}
           disabled={locked||editorBusy||intakeOpen} onClick={()=>navigate("learning-board")}>学习管理总览</button>}
         {studentRecordVersion>=13&&students&&<button type="button" className="secondary" aria-current={page==="plan-board"&&!learning?"page":undefined}
@@ -466,6 +469,7 @@ function App() {
         </>}
       </nav>
     </header>
+    {studentRecordVersion>=16&&students&&<div hidden={page!=="teaching-office"}><TeachingOfficePanel api={api} students={students}/></div>}
     {planImportOpen&&students&&<StudyPlanImportPanel api={api} students={students} onClose={()=>setPlanImportOpen(false)}
       onSaved={()=>setPlanRefresh(value=>value+1)} />}
     {workspaceInfo?.capacity&&workspaceInfo.capacity.stores.some(store=>store.bytes>=workspaceInfo.capacity!.warning)&&

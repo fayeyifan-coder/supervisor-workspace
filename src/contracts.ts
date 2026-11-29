@@ -13,6 +13,7 @@ export const channels = {
   parentFollowUp: "mvp:parent-follow-up",
   createParentConcern: "mvp:create-parent-concern",
   appendParentFollowUp: "mvp:append-parent-follow-up",
+  prepareOffice: "b6:prepare-office", generateOffice: "b6:generate-office", openOffice: "b6:open-office",
   studentRecordVersion: "mvp:student-record-version",
   studentRecords: "mvp:student-records",
   saveStudentRecord: "mvp:save-student-record",
@@ -245,6 +246,9 @@ export interface WorkspaceApi {
   appendParentFollowUp(input: ParentFollowUpInput): Promise<Result<ParentFollowUp>>;
   studentWriteState(): Promise<Result<StudentWriteState>>;
   resolveStudentWrite(action: StudentWriteAction, requestId?: string): Promise<Result<null>>;
+  prepareOffice(input: import("./teaching-office-model").OfficeInput):Promise<Result<import("./teaching-office-model").OfficePreview|null>>;
+  generateOffice(input: import("./teaching-office-model").OfficeWrite):Promise<Result<import("./teaching-office-model").OfficeGenerated[]|null>>;
+  openOffice(token:string, id:string):Promise<Result<null>>;
   studentRecordVersion(): Promise<Result<number>>;
   studentRecords(kind: StudentRecordKind, studentId: string): Promise<Result<StudentRecordView>>;
   saveStudentRecord(input: StudentRecordInput): Promise<Result<StudentRecord>>;

@@ -1,0 +1,62 @@
+const assert=require('node:assert/strict');
+const {test}=require('node:test');
+const {randomUUID}=require('node:crypto');
+const {Workbook}=require('exceljs');
+const {loadOfficeLayout,progressWorkbook}=require('../build/teaching-office-workbook.js');
+const {prepareOffice,officeEdits}=require('../build/teaching-office.js');
+const {exportFixture}=require('./export-fixture.cjs');
+
+async function progressFixture(){
+ const book=new Workbook(), ws=book.addWorksheet('合成进度模板');
+ for(let r=1;r<=30;r++)for(let c=1;c<=15;c++)ws.getCell(r,c).font={name:'Microsoft YaHei',size:10};
+ for(const addr of ['A1:O1','G2:J2','B30:O30','A3:A9','A10:A18','A19:A22','A23:A25','A26:A29','M3:M5','N3:N5','O3:O5'])ws.mergeCells(addr);
+ const headers={A2:'时间',B2:'学习章节',C2:'每章节用时',D2:'每章节学前正答率',E2:'每章节学后正答率',F2:'健康度',G2:'习惯评价',
+  K2:'目标完成',L2:'当日整体进度完成率',M2:'学生签名',N2:'督学师签名',O2:'主管签名',A30:'问题/干预'};
+ Object.entries(headers).forEach(([addr,value])=>{ws.getCell(addr).value=value;});
+ ws.getColumn(2).width=29.78;
+ ws.getRow(3).height=31;
+ ws.getCell('M3').value='合成原表签名';
+ ws.getCell('B4').value={formula:'1+2',result:3};
+ ws.getCell('B5').note='合成原表批注';
+ return Buffer.from(await book.xlsx.writeBuffer());
+}
+
+test('weekly progress retains institutional layout, real inputs, overflow and empty signatures',async()=>{
+ const template=await progressFixture(),layout=await loadOfficeLayout(template,'progress'),student=randomUUID(), first=randomUUID();
+ const facts=Array.from({length:7},(_,n)=>({id:n===0?first:randomUUID(),date:'2026-11-'+String(16+n),subject:'数学',
+  content:n===0?'=1+'+'合成超长章节'.repeat(75):'合成学习章节 '+n,topic:n===1?'合成知识点':'',
+  minutes:n===1?42:null,completion:n===0?'部分完成':'完成程度未评估',tags:['审题需提醒'],issue:'',intervention:'',next:''}));
+ const item={id:student,alias:'合成甲',grade:'七年级',range:{from:'2026-11-16',to:'2026-11-22'},digest:'abc',reviewRevision:2,
+  confirmedRevisions:[2],outdated:false,facts,evaluations:'合成确认评价',issues:'',next:'',checks:['合成固定训练引用'],plans:[]};
+ const edits=officeEdits({items:[item]},[{id:student,evaluation:'合成人工评价',issues:'',next:'合成安排',
+  metrics:[{factId:first,metric:'before',value:'81',unit:'%',source:'合成后台'}]}]);
+ const buffer=await progressWorkbook(layout,item,edits.get(student),'2026-11-22T04:00:00.000Z');
+ const book=new Workbook();await book.xlsx.load(buffer);
+ assert.equal(book.worksheets.length,3);
+ const [original,continued,extra]=book.worksheets;
+ assert.equal(original.getCell('D3').value,'81%');assert.equal(original.getCell('E3').value,null);assert.equal(original.getCell('F3').value,null);
+ assert.equal(original.getCell('M3').value,null);assert.equal(original.getCell('N3').value,null);assert.equal(original.getCell('O3').value,null);
+ assert.equal(original.getCell('B4').value,null);
+ assert.equal(original.getColumn(2).width,29.78);assert.equal(original.getRow(3).height,31);
+ assert.equal(original.pageSetup.printArea,'A1:O30');
+ assert(continued.getCell('A10').text.includes('2026-11-22'));
+ const strings=extra.getColumn(2).values.slice(2).join('');
+ assert(strings.includes(facts[0].content));
+ assert(strings.includes('81% · 来源 合成后台'));
+ assert(!strings.includes('合成原表签名'));
+ assert.equal(facts.length,7);
+});
+
+test('preview selects only the requested students and a confirmed source never invents a snapshot',t=>{
+ const f=exportFixture(t,20,16),students=f.m1.students(),stores={m1:f.m1.protectionConnection(),ops:f.operations.protectionConnection(),work:f.work.protectionConnection()};
+ const request={kind:'progress',source:'live',range:{from:'2026-11-23',to:'2026-11-29'},studentIds:null};
+ const raw=Buffer.from('synthetic fixture');
+ const all=prepareOffice(stores,students,request,raw);
+ assert.equal(all.items.length,20);
+ const picked=prepareOffice(stores,students,{...request,studentIds:[students[3].id]},raw);
+ assert.equal(picked.items[0].id,students[3].id);
+ const empty=prepareOffice(stores,students,{...request,source:'confirmed'},raw);
+ assert.equal(empty.skipped.length,20);assert.equal(empty.items.length,0);
+ assert.throws(()=>prepareOffice(stores,students,{...request,studentIds:[randomUUID()]},raw),/所选学生/);
+});
+module.exports={progressFixture};

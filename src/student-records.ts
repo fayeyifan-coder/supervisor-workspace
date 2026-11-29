@@ -237,13 +237,16 @@ function resolveTrainingPlan(db: DatabaseSync, studentId: string, fields: Record
 export type DetectionResultRef={kind:"score"|"training";id:string;revision:number};
 export type DetectionSource=DetectionResultRef&{subject:string;date:string;title:string;
  plan?:{id:string;revision:number;title:string}};
-export function resolveDetectionSource(db:DatabaseSync,studentId:string,ref:DetectionResultRef):DetectionSource|undefined{
+export function readDetectionRevision(db:DatabaseSync,studentId:string,ref:DetectionResultRef):StudentRecord|undefined{
   const version=Number(db.prepare("PRAGMA user_version").get()?.user_version);
   const definition=definitionFor(ref.kind,version);
   const row=db.prepare(`SELECT ${columns} FROM ${definition.table} WHERE entity_id=? AND revision=? AND student_id=?`)
     .get(ref.id,ref.revision,studentId);
-  if(!row)return;
-  const result=record(row,definition,version);
+  if(row)return record(row,definition,version);
+}
+export function resolveDetectionSource(db:DatabaseSync,studentId:string,ref:DetectionResultRef):DetectionSource|undefined{
+  const result=readDetectionRevision(db,studentId,ref);
+  if(!result)return;
   if(ref.kind==="score")return {...ref,subject:result.fields.subject,date:result.fields.takenOn,title:result.fields.assessment};
   const plan=resolveTrainingPlan(db,studentId,result.fields);
   return {...ref,subject:plan.fields.subject,date:result.fields.trainedOn,title:result.fields.activity,

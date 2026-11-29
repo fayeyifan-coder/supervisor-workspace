@@ -105,7 +105,7 @@ export function adjustSigninPlan(preview: SigninPreview, students: Student[], ra
 }
 
 const maxTemplateBytes = 8 * 1024 * 1024;
-function templateLayout(input: Buffer) {
+export function templateLayout(input: Buffer, strict = false) {
   // Bound the expanded template before loading it. ExcelJS only receives supported local OOXML.
   if (input.length < 22 || input.length > maxTemplateBytes) invalid("签到模板大小无效。");
   const signature = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
@@ -119,6 +119,11 @@ function templateLayout(input: Buffer) {
     if (offset + 46 > end || input.readUInt32LE(offset) !== 0x02014b50) invalid("模板目录不完整。");
     const next = offset + 46 + input.readUInt16LE(offset + 28) + input.readUInt16LE(offset + 30) + input.readUInt16LE(offset + 32);
     if (next > end) invalid("模板目录不完整。");
+    if(strict){
+      const name=input.toString("utf8",offset+46,offset+46+input.readUInt16LE(offset+28));
+      if(/(?:vba|externalLinks|embeddings|activeX|queryTables|connections|macroSheets|customXml)/iu.test(name)||
+        input.readUInt16LE(offset+8)&1)invalid("模板含外部链接、宏、加密或嵌入对象，请使用干净的 XLSX 副本。");
+    }
     expanded += input.readUInt32LE(offset + 24);
     offset = next;
   }

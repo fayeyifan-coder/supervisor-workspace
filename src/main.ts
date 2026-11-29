@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, session, type IpcMainInvokeEvent, type Session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, protocol, session, type IpcMainInvokeEvent, type Session } from "electron";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
@@ -21,6 +21,9 @@ import { getDailyContext } from "./learning-daily";
 import { DailyDrafts } from "./learning-drafts";
 import { readTracking } from "./learning-tracking";
 import { readReview } from "./learning-week-review";
+import { officeInput, prepareOffice } from "./teaching-office";
+import { loadOfficeLayout } from "./teaching-office-workbook";
+import { OfficeFiles } from "./teaching-office-files";
 import {applyBackupPageLimit,readBackupCapacity} from "./backup-capacity";
 import { readWeeklyManagement } from "./learning-week-overview";
 import { addManualStudyPlan, savePlanVersion, studentPlanViews } from "./study-plan-versions";
@@ -482,6 +485,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
 
   const recoveryFiles = protectionFiles();
   const businessPlans = new BusinessExportPlans();
+  const office = new OfficeFiles();
   const businessFiles = new BusinessExportFiles(app.isPackaged ? join(process.resourcesPath, "recovery-io.exe") : join(__dirname, "recovery-io.exe"));
   const exportContext = () => profile + "|" + window.webContents.id;
   const exportForbiddenRoots = () => [owner, dirname(app.getPath("exe")), app.getAppPath(),
@@ -686,6 +690,38 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     requireExportDestination(dirname(output), exportForbiddenRoots());
     const content = await signinWorkbook(await loadSigninTemplate(source.filePaths[0]), preview);
     return writeSigninFile(output, content, preview, exportForbiddenRoots());
+  }));
+  handle(channels.prepareOffice,(event,raw:unknown)=>protect(event,async()=>{
+    if(m1Version<16||!database||!operations||!workLog)throw new WorkspaceFault("invalid","教学办公需要 v16 或更新档案。");
+    businessExportStores();
+    const input=officeInput(raw);
+    const choice=await dialog.showOpenDialog(window,{title:"选择本机教学文档 XLSX 模板",properties:["openFile"],
+      filters:[{name:"Excel 工作簿",extensions:["xlsx"]}]});
+    if(choice.canceled)return null;
+    if(!isTrusted(event,window))throw new WorkspaceFault("conflict","工作窗口已变化，请重新预览。");
+    const bytes=await loadSigninTemplate(choice.filePaths[0]),layout=await loadOfficeLayout(bytes,input.kind);
+    const preview=prepareOffice({m1:database.protectionConnection(),ops:operations.protectionConnection(),work:workLog.protectionConnection()},
+     database.students(),input,bytes);
+    office.set(preview,layout);
+    return preview;
+  }));
+  handle(channels.generateOffice,(event,raw:unknown)=>protect(event,async()=>{
+    businessExportStores();
+    let parent:string|undefined;
+    if(office.needsDestination(raw)){
+      const selected=await dialog.showOpenDialog(window,{title:"选择仓库外的教学文档输出目录",properties:["openDirectory"],defaultPath:production?.exports??"D:\\Codex-Development\\Exports"});
+      if(selected.canceled)return null;
+      parent=selected.filePaths[0];
+      if(production&&isWithin(production.root,parent)&&!isWithin(production.exports,parent))
+        throw new WorkspaceFault("invalid","请选择专用 Exports 目录或正式资料目录外的本机位置。");
+    }
+    if(!isTrusted(event,window))throw new WorkspaceFault("conflict","工作窗口已变化，请重新预览。");
+    return office.generate(raw,parent,exportForbiddenRoots());
+  }));
+  handle(channels.openOffice,(event,token:unknown,id:unknown)=>protect(event,async()=>{
+    const path=office.file(token,id);
+    if(await shell.openPath(path))throw new WorkspaceFault("failed","无法打开生成的文件，请检查本机 Excel 或 WPS。");
+    return null;
   }));
   handle(channels.prepareBusinessExport, (event, input: {includeSourceText: boolean}) => protect(event, async () => {
     if (!input || typeof input.includeSourceText !== "boolean" || Object.keys(input).join(",") !== "includeSourceText") throw new WorkspaceFault("invalid", "请选择本次全量导出范围。");
