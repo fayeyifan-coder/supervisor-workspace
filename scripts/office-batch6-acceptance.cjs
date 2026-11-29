@@ -25,7 +25,7 @@ async function fixtures(output){
     if(kind==="weekly"&&row>=5)cell.alignment={wrapText:true};
     cell.font={name:'Microsoft YaHei',size:10};
     cell.border={bottom:{style:'thin',color:{argb:'FF889388'}}};
-    sheet.getColumn(col).width=kind==="progress"?(col===1?16:col===2?30:9):kind==="weekly"?(col===7||col===8||col===14?35:22):12;
+    sheet.getColumn(col).width=kind==="progress"?(col===1?16:col===2?30:9):kind==="weekly"?(col===7||col===8||col===14?35:22):(col===6?23:12);
    }
   }
   for(const merge of spec.merges)sheet.mergeCells(merge);
@@ -116,6 +116,25 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  assert(backup.files>=46);
  await picker(backup.path);
  assert.equal(ok(await api('officeRestore')).records,22);
+ const {fakeSigninTemplate}=require('../test/signin-template-fixture.cjs');
+ const {assertLayout}=require('../test/template-diff.cjs');
+ const {defaultSigninSlots}=require('../build/signin-calendar.js');
+ for(const [kind,period] of [['weekday','2027-02-01'],['saturday','2027-02'],['sunday','2027-02']]){
+  const template=await fakeSigninTemplate(kind), source=join(output,'合成签到原件-'+kind+'.xlsx'), destination=join(output,'合成签到填写-'+kind+'.xlsx');
+  await writeFile(source,template,{flag:'wx'});
+  await picker(source);
+  await main(E+'.dialog.showSaveDialog=async()=>('+JSON.stringify({canceled:false,filePath:destination})+');true');
+  const input={kind,period,slots:kind==='weekday'?[]:defaultSigninSlots()};
+  const {preview,key}=ok(await api('previewSignin',input));
+  const changes=[{group:0,studentId:first.id,date:preview.dates[0],include:true}];
+  const saved=ok(await api('exportSignin',{input,key,changes,teacher:'合成负责',phones:{[first.id]:'010 12345678'}}));
+  assert.equal(saved.names,1);
+  const bytes=await readFile(saved.location), checked=new Workbook();await checked.xlsx.load(bytes);
+  assert.equal(checked.worksheets[0].getCell('A5').value,first.alias);
+  assert.equal(checked.worksheets[0].getCell('B5').value,'010 12345678');
+  assert.match(checked.worksheets[0].getCell('A2').text,/负责老师： 合成负责/);
+  await assertLayout(template,bytes,preview.groups.map(()=>new Set(['A2',...Array.from({length:26},(_,i)=>['A'+(i+5),'B'+(i+5)]).flat()])));
+ }
  await picker(output);
  const afterBytes=await readFile(ok(await api('exportProtection')).location), after=validateProtection(afterBytes);
  assert.deepEqual(after.images,before.images);
@@ -124,7 +143,7 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  const restored=await native.restore(isolated,afterBytes);
  assert((await native.inspect(isolated,restored.profileName,2,16)).bytes.equals(afterBytes));
  const evidence={students:20,previewMs,generationMs,steps:['教学办公','选择本机模板并预览','确认批量生成','选择仓库外目标文件夹'],
-  records:22,templates:3,businessDataUnchanged:true,firstBackupIndependentlyRestored:true,archivesBackup:backup.path,
+  records:22,templates:3,originalSigninVariants:3,businessDataUnchanged:true,firstBackupIndependentlyRestored:true,archivesBackup:backup.path,
   officeSamples:[withFacts.path,parent,team],syntheticTemplates:Object.values(paths)};
  await writeFile(join(output,'office-batch-timing.json'),JSON.stringify(evidence,null,2));
  return evidence;
