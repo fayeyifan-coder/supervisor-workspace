@@ -4,6 +4,7 @@ import type { LearningDayInput, Lesson, LessonInput, Student, StudentInput, Work
 import { GrowthProfilePanel } from "./GrowthProfilePanel";
 import { WorkLogPanel } from "./WorkLogPanel";
 import { AttendanceBoard, AttendanceOverview, useTodayAttendance } from "./AttendanceBoard";
+import { GroupAttendancePanel } from "./GroupAttendancePanel";
 import { WeeklySchedulePanel } from "./WeeklySchedulePanel";
 import { DataProtectionPanel } from "./DataProtectionPanel";
 import { BusinessExportPanel } from "./BusinessExportPanel";
@@ -154,11 +155,12 @@ function App() {
   }, [api]);
   const [students, setStudents] = useState<Student[]>();
   const [scheduleEnabled, setScheduleEnabled] = useState<boolean>();
-  const [page, setPage] = useState<"schedule" | "board" | "students" | "plan-board" | "learning-board" | "teaching-office">("schedule");
+  const [page, setPage] = useState<"schedule" | "board" | "group-attendance" | "students" | "plan-board" | "learning-board" | "teaching-office">("schedule");
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [protectionBusy, setProtectionBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [studentFilter, setStudentFilter] = useState("");
+  const [groupStudent,setGroupStudent]=useState<string>();
   const [rosterStatus, setRosterStatus] = useState<LifecycleStatus | "all">("active");
   const [learning, setLearning] = useState<LearningDayInput & { focusTaskId?: string }>();
   const learningLeaveGuard = useRef<() => boolean>(null);
@@ -187,7 +189,7 @@ function App() {
     setRecordActivity(old => old[kind]?.dirty === dirty && old[kind]?.busy === busy ? old : { ...old, [kind]: { dirty, busy } });
   }, []);
   const [parentFollowUpEnabled, setParentFollowUpEnabled] = useState(false);
-  const [profileReturn, setProfileReturn] = useState<"schedule" | "board" | "plan-board" | "learning-board">();
+  const [profileReturn, setProfileReturn] = useState<"schedule" | "board" | "group-attendance" | "plan-board" | "learning-board">();
   const [planJump,setPlanJump]=useState<{studentId:string;id?:string;revision?:number;sequence:number}>();
   const entry = useRef<{ trigger: HTMLButtonElement; scroll: number }>(null);
   const scheduleNav = useRef<HTMLButtonElement>(null);
@@ -228,7 +230,10 @@ function App() {
       if (current && result.ok) setStudentEditEnabled(result.value);
     }).catch(() => {});
     api.studentRecordVersion().then(result => {
-      if (current && result.ok) setStudentRecordVersion(result.value);
+      if (current && result.ok) {
+        setStudentRecordVersion(result.value);
+        if(result.value>=17)setPage(old=>old==="schedule"?"group-attendance":old);
+      }
     }).catch(() => {});
     api.parentFollowUpAvailable().then(result => {
       if (current && result.ok) setParentFollowUpEnabled(result.value);
@@ -388,7 +393,7 @@ function App() {
     restoreEntry();
   }
 
-  function openLinkedStudent(studentId: string, origin: "schedule" | "board" | "plan-board" | "learning-board", trigger: HTMLButtonElement): boolean {
+  function openLinkedStudent(studentId: string, origin: "schedule" | "board" | "group-attendance" | "plan-board" | "learning-board", trigger: HTMLButtonElement): boolean {
     if (!students?.some(student => student.id === studentId) || locked || editorBusy || intakeOpen) return false;
     if ((studentId !== activeId || creating) && !canLeaveStudentDrafts()) return false;
     entry.current = { trigger, scroll: window.scrollY };
@@ -460,10 +465,12 @@ function App() {
         {studentRecordVersion >= 11 && students && <button type="button" className="secondary" disabled={locked || editorBusy || intakeOpen}
           onClick={()=>setPlanImportOpen(true)}>导入 Word 规划</button>}
         {scheduleEnabled && <>
+          {studentRecordVersion>=17&&<button type="button" className="secondary" aria-current={page==="group-attendance"?"page":undefined}
+            disabled={!students||locked||editorBusy||intakeOpen} onClick={()=>{setGroupStudent(undefined);navigate("group-attendance");}}>今日到课</button>}
           <button className="secondary" type="button" ref={scheduleNav} aria-current={page === "schedule" && !learning ? "page" : undefined}
-            disabled={!students || locked || editorBusy || intakeOpen} onClick={() => navigate("schedule")}>全局总课表</button>
-          <button className="secondary" type="button" aria-current={page === "board" && !learning ? "page" : undefined}
-            disabled={!students || locked || editorBusy || intakeOpen} onClick={() => navigate("board")}>今日到校看板</button>
+            disabled={!students || locked || editorBusy || intakeOpen} onClick={() => navigate("schedule")}>{studentRecordVersion>=17?"精确排课":"全局总课表"}</button>
+          {studentRecordVersion<17&&<button className="secondary" type="button" aria-current={page === "board" && !learning ? "page" : undefined}
+            disabled={!students || locked || editorBusy || intakeOpen} onClick={() => navigate("board")}>今日到校看板</button>}
           <button className="secondary" type="button" aria-current={showingWorkspace ? "page" : undefined}
             disabled={!students || locked || editorBusy || intakeOpen} onClick={() => navigate("students")}>学生档案</button>
         </>}
@@ -513,6 +520,11 @@ function App() {
     {scheduleEnabled && students && <div hidden={page !== "board" || Boolean(learning)}>
       <AttendanceBoard api={api} result={attendance.result} reload={attendance.reload} students={students}
         onStudent={(id, trigger) => openLinkedStudent(id, "board", trigger)} onLearning={openLearning} onQuick={studentRecordVersion>=14?openQuick:undefined}/>
+    </div>}
+    {studentRecordVersion>=17&&students&&<div hidden={page!=="group-attendance"||Boolean(learning)}>
+      <GroupAttendancePanel api={api} students={students} visible={page==="group-attendance"&&!learning} studentFilter={groupStudent}
+        onPrecision={()=>navigate("board")} onSaved={()=>{attendance.reload();setPlanRefresh(n=>n+1);}}
+        onStudent={(id,trigger)=>{openLinkedStudent(id,"group-attendance",trigger);}}/>
     </div>}
     <div className="workspace" hidden={!showingWorkspace || Boolean(learning)}>
       <aside className="roster" aria-label="学生档案">
@@ -584,8 +596,10 @@ function App() {
               actions={scheduleEnabled && <div className="schedule-heading-actions">
                 {studentRecordVersion>=14&&<button type="button" className="secondary" disabled={Boolean(quick)||editorBusy} onClick={()=>openQuick(active.id)}>快速学习登记</button>}
                 {profileReturn && <button className="secondary" type="button" disabled={editorBusy} onClick={returnToOrigin}>
-                  {profileReturn === "learning-board" ? "返回学习管理" : profileReturn === "plan-board" ? "返回规划总览" : profileReturn === "board" ? "返回今日到校" : "返回课表"}
+                  {profileReturn === "learning-board" ? "返回学习管理" : profileReturn === "plan-board" ? "返回规划总览" : profileReturn === "board" || profileReturn==="group-attendance" ? "返回今日到课" : "返回课表"}
                 </button>}
+                {studentRecordVersion>=17&&<button className="secondary" type="button" disabled={locked||editorBusy}
+                  onClick={()=>{setGroupStudent(active.id);navigate("group-attendance");}}>查看到课与时长</button>}
                 <button className="secondary" type="button" disabled={locked || editorBusy}
                   onClick={() => {
                     entry.current = null;

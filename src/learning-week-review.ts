@@ -9,10 +9,11 @@ import type {DailyInput,DailyPlanRef} from "./learning-daily";
 import {mondayOf,shanghaiMinute,shiftDate} from "./schedule-calendar";
 import {planId,planObject,planString} from "./study-plans";
 import {WorkspaceFault} from "./workspace-fault";
+import {confirmedGroupFacts} from "./group-attendance";
 
 export interface ReviewRange {from:string;to:string}
 type Event={id:string;date:string;text:string;revision?:number;next?:string};
-type Visit={id:string;checkIn:number;checkOut:number|null;revision:number};
+type Visit={id:string;checkIn:number|null;checkOut:number|null;revision:number;date?:string;grouped?:true};
 type Teaching="complete"|"partial"|"incomplete"|"unassessed";
 type Workflow="done"|"in_progress"|"skipped";
 type Evidence={executed:boolean;teaching:Teaching;skipped:boolean};
@@ -26,6 +27,7 @@ type SourcePlan=DailyPlanRef&{subject:string;content:string;from:string;to:strin
  evidence?:PlanEvidence};
 export interface WeekFacts {
  studentId:string;range:ReviewRange;visits:Visit[];onSiteMinutes:number|null;visitsWithoutCheckout:number;
+ groupAttendance?:{days:number;studySeconds:number|null;missing:number;pendingConflicts:number;leave:number;absent:number};
  facts:Fact[];pendingTasks:{id:string;subject:string;date:string;content:string;attendanceId:string|null;planningNeedsReview:boolean}[];
  plans:SourcePlan[];tracking:{id:string;revision:number;date:string;fields:TrackingFields}[];
  scores:Score[];scoreChanges:{subject:string;from:string;to:string;ratePoints:number;rawDelta:number|null}[];
@@ -75,7 +77,7 @@ export function hasUnfinishedEvidence(fact:Fact){
  return evidence.teaching==="partial"||evidence.teaching==="incomplete"||evidence.skipped&&evidence.teaching!=="complete";
 }
 function minutes(visits:Visit[],start:number,end:number){
- const intervals=visits.filter(v=>v.checkOut!==null).map(v=>[Math.max(start,v.checkIn),Math.min(end,v.checkOut!)])
+ const intervals=visits.filter(v=>v.checkIn!==null&&v.checkOut!==null).map(v=>[Math.max(start,v.checkIn!),Math.min(end,v.checkOut!)])
   .filter(([a,b])=>a<=b).sort(([a],[b])=>a-b);
  if(!intervals.length)return null;
  let current=intervals[0],ms=0;
@@ -150,7 +152,14 @@ export function readWeekFacts(stores:Stores,studentId:string,range:ReviewRange):
  const {m1,ops,work}=stores;
  if(!m1.prepare("SELECT 1 FROM students WHERE id=?").get(studentId))return fail("找不到该学生。");
  const start=shanghaiMinute(range.from,"00:00")!,end=shanghaiMinute(shiftDate(range.to,1),"00:00")!;
- const visits=ops.prepare("SELECT id,check_in_at AS checkIn,check_out_at AS checkOut,revision FROM attendance_plans WHERE student_id=? AND check_in_at>=? AND check_in_at<? ORDER BY check_in_at,id").all(studentId,start,end) as unknown as Visit[];
+ const exact=ops.prepare("SELECT id,check_in_at AS checkIn,check_out_at AS checkOut,revision FROM attendance_plans WHERE student_id=? AND check_in_at>=? AND check_in_at<? ORDER BY check_in_at,id").all(studentId,start,end) as unknown as Visit[];
+ const grouped=Number(ops.prepare("PRAGMA user_version").get()?.user_version)>=4&&ops.prepare(`SELECT 1 FROM attendance_group_visits
+   WHERE student_id=? AND visit_on BETWEEN ? AND ? AND attendance_status<>'pending' LIMIT 1`).get(studentId,range.from,range.to)
+   ?confirmedGroupFacts(ops,range.from,range.to,studentId):undefined;
+ const visits:Visit[]=grouped?grouped.visits.map(v=>{
+   const precise=exact.find(row=>row.id===v.id);
+   return precise??{id:v.id,date:v.date,checkIn:v.checkIn,checkOut:v.checkOut,revision:v.revision,grouped:true};
+ }):exact;
  const {facts,tasks}=recordFacts(stores,studentId,range);
  const pendingTasks=tasks.filter(t=>inRange(t.date,range)&&t.status==="planned")
   .map(({id,subject,date,content,attendanceId,linkState})=>({id,subject,date,content,attendanceId,planningNeedsReview:linkState==="review"}));
@@ -172,7 +181,9 @@ export function readWeekFacts(stores:Stores,studentId:string,range:ReviewRange):
  const [from,to]=[range.from,range.to];
  const contacts=m1.prepare("SELECT request_id AS id,reported_on AS date,concern AS text,next_on AS next FROM parent_concerns WHERE student_id=? AND reported_on BETWEEN ? AND ? UNION ALL SELECT f.request_id,f.followed_on,f.note,f.next_on FROM parent_followups f JOIN parent_concerns c ON c.request_id=f.concern_id WHERE c.student_id=? AND f.followed_on BETWEEN ? AND ? ORDER BY date,id").all(studentId,from,to,studentId,from,to) as unknown as Event[];
  const followUps=work.prepare("SELECT id,work_date AS date,title AS text,next_step AS next FROM work_items WHERE student_id=? AND status='open' AND work_date<=? ORDER BY work_date,id").all(studentId,to) as unknown as Event[];
- return {studentId,range,visits,onSiteMinutes:minutes(visits,start,end),visitsWithoutCheckout:visits.filter(v=>v.checkOut===null).length,
+ return {studentId,range,visits,onSiteMinutes:minutes(visits,start,end),visitsWithoutCheckout:visits.filter(v=>v.checkIn!==null&&v.checkOut===null).length,
+  ...(grouped?{groupAttendance:{days:grouped.days,studySeconds:grouped.studySeconds,missing:grouped.missing,
+    pendingConflicts:grouped.conflicts.length,leave:grouped.leave,absent:grouped.absent}}:{}),
   facts,pendingTasks,plans,tracking:units,scores,scoreChanges,contacts,followUps};
 }
 function notes(raw:unknown):ReviewNotes{

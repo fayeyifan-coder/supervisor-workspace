@@ -35,7 +35,8 @@ export function readSigninPlan(store: OperationsDatabase, students: Student[], r
     ...(kind === "weekday" ? {includePendingFlex: includePendingFlex ?? true} : {weekendGrouping: weekendGrouping ?? "start"})};
   const preview: SigninPreview = { input, dates, groups: (kind === "weekday" ? ["周二至周五"] :
     periods.map(slot => slot.start + "–" + slot.end)).map(label => ({ label, members: [] })), warnings: [] };
-  const { visits, conflicts } = store.plannedSigninVisits(dates[0], dates.at(-1)!, now,printDates!==undefined);
+  const grouped=store.groupingEnabled?store.groupedAttendance().printRoster(dates):undefined;
+  const { visits, conflicts } = store.plannedSigninVisits(dates[0], dates.at(-1)!, now,printDates!==undefined,grouped?.suppressed);
   const add = (row: { studentId: string; startAt: number; endAt: number }, source: SigninSource, conflict = false) => {
     if (selected && row.studentId !== selected) return;
     const alias = names.get(row.studentId);
@@ -64,6 +65,17 @@ export function readSigninPlan(store: OperationsDatabase, students: Student[], r
   };
   visits.forEach(row => add(row, row.source));
   conflicts.forEach(row => add(row, "rule", true));
+  for(const row of grouped?.visits??[]){
+    if(selected&&row.studentId!==selected)continue;
+    const alias=names.get(row.studentId);
+    if(alias===undefined)invalid("分组签到名单发现无法关联的学生。");
+    const group=preview.groups[kind==="weekday"||row.slot==="am"?0:2];
+    let member=group.members.find(item=>item.studentId===row.studentId);
+    if(!member){member={studentId:row.studentId,alias,days:[]};group.members.push(member);}
+    const day=member.days.find(item=>item.date===row.date);
+    if(!day)member.days.push({date:row.date,sources:["appointment"]});
+    else if(!day.sources.includes("appointment"))day.sources.push("appointment");
+  }
   if (input.includePendingFlex) {
     for (const window of store.flexWindows(dates[0], dates.at(-1)!, selected)) {
       add({studentId: window.studentId, startAt: shanghaiMinute(window.date, window.start)!,

@@ -4,6 +4,7 @@ import { WorkspaceFault } from "./workspace-fault";
 import { templateLayout } from "./signin-sheets";
 import { fillTemplate, hasTemplateCell, putTemplateText } from "./template-fill";
 import { isLegacyXls, nativeXls } from "./native-xls-template";
+import { studyHours } from "./schedule-calendar";
 
 const fail=(message:string):never=>{throw new WorkspaceFault("invalid",message);};
 const progressHeaders:Record<string,string>={A2:"时间",B2:"学习章节",C2:"每章节用时",D2:"每章节学前正答率",E2:"每章节学后正答率",
@@ -93,7 +94,7 @@ export async function parentWorkbook(layout:OfficeLayout,item:OfficeItem,manual?
   const week=weeks[index];
   const summarize=(values:(string|undefined)[])=>values.filter(Boolean).join("；");
   put("C"+start,week?summarize([week.range.from+" 至 "+week.range.to,...week.concerns]):"");
-  put("C"+(start+2),week?summarize([...week.learning,...week.results.map(withoutRevision),week.review?.issues,week.review?.next,
+  put("C"+(start+2),week?summarize([week.attendance,...week.learning,...week.results.map(withoutRevision),week.review?.issues,week.review?.next,
    ...(index===weeks.length-1?[manual?.issues??item.issues,manual?.next??item.next]:[])]):"");
   put("C"+(start+5),week?summarize([...week.contacts,...week.statuses]):"");
  }
@@ -123,7 +124,10 @@ export async function teamWorkbook(layout:OfficeLayout,items:OfficeItem[],edits:
    const put=(col:string,text:string)=>putTemplateText(sheet,values,col+row,text);
    put("A",item?String(index+1):"");
    put("B",item?.alias??"");put("C",item?.grade??"");
-   put("D",item?.attendance?.minutes!=null?item.attendance.minutes+" 分钟":"");
+   const learningColumn=/实际学习|学习时长/.test(sheet.getCell("D2").text+sheet.getCell("D3").text);
+   put("D",learningColumn&&item?.attendance?.days!==undefined
+     ?(item.attendance.studySeconds==null?"":studyHours(item.attendance.studySeconds))
+     :item?.attendance?.minutes!=null?item.attendance.minutes+" 分钟":"");
    put("E",""); // This institution indicator has no verified data.
    put("F",item?.contacts?.join("；")??"");
    put("G",item?.plans.map(withoutRevision).join("；")??"");

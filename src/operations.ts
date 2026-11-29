@@ -10,6 +10,7 @@ import { dateApplies, type CycleRule, persistCycleRule, persistScheduleHours, ra
 import { isExpectedVisit, minute, openingHours, shanghaiMinute, shanghaiParts, shiftDate } from "./schedule-calendar";
 import { confirmedPlanSourceAtOutcome } from "./study-plan-links";
 import type { PlanTaskLink } from "./study-plan-model";
+import { GroupAttendance } from "./group-attendance";
 
 export { operationsProtection, verifyOperationsStudentLinks } from "./operations-schema";
 
@@ -183,6 +184,11 @@ export class OperationsDatabase {
 
   get recurringEnabled(): boolean { return (this.m1.version ?? 0) >= 9; }
   get flexibilityEnabled(): boolean { return (this.m1.version ?? 0) >= 10; }
+  get groupingEnabled(): boolean { return (this.m1.version ?? 0) >= 17; }
+  groupedAttendance(): GroupAttendance {
+    if ((this.m1.version ?? 0) < 17) recovery("当前档案尚未启用日期到课。");
+    return new GroupAttendance(this.db, () => this.m1.students(), operation => this.transact(operation));
+  }
 
   static open(dataDirectory: string, m1: ScheduleStudents, allowInitialize = false): OperationsDatabase {
     const layout = operationsProtectionFor(m1.version ?? 1);
@@ -365,14 +371,14 @@ export class OperationsDatabase {
   }
 
   // Print previews use recorded plans first. Future occurrences can be previewed without creating attendance rows.
-  plannedSigninVisits(from: string, to: string, now = Date.now(), includeUnmaterializedPast=false) {
+  plannedSigninVisits(from: string, to: string, now = Date.now(), includeUnmaterializedPast=false, excluded?:ReadonlySet<string>) {
     if (!this.flexibilityEnabled) recovery("当前档案尚未启用签到表。");
     const range = scheduleCommand({ action: "generate", from, to });
     if (range.action !== "generate") invalid("签到表日期无效。");
     const fromAt = shanghaiMinute(range.from, "00:00")!, toAt = shanghaiMinute(shiftDate(range.to, 1), "00:00")!;
     const plans = this.listAttendancePlans(fromAt, toAt);
     const visits: { studentId: string; startAt: number; endAt: number; source: "appointment" | "rule" }[] =
-      plans.filter(isExpectedVisit).map(({ studentId, startAt, endAt }) => ({ studentId, startAt, endAt, source: "appointment" }));
+      plans.filter(plan=>isExpectedVisit(plan)&&!excluded?.has(plan.id)).map(({ studentId, startAt, endAt }) => ({ studentId, startAt, endAt, source: "appointment" }));
     const occupying = plans.filter(plan => plan.status !== "cancelled" && plan.status !== "absent")
       .map(({ studentId, startAt, endAt }) => ({ studentId, startAt, endAt }));
     const conflicts: { studentId: string; startAt: number; endAt: number }[] = [];

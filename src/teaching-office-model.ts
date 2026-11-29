@@ -27,13 +27,14 @@ export interface OfficeFact {
 }
 export interface OfficeMonthWeek {
  range: ReviewRange; learning:string[]; results:string[]; contacts:string[]; statuses:string[]; concerns:string[]; sources:string[];
+ attendance?:string;
  review:{revision:number;digest:string;evaluation:string;issues:string;next:string}|null;
 }
 export interface OfficeItem {
  weeks?:OfficeMonthWeek[]; feedback?:string;
  planChoices?:{planId:string;revision:number;title:string;effectiveOn:string}[];
  selectedPlan?:PlanVersion; selectedPlanId?:string;
- attendance?:{count:number;minutes:number|null};
+ attendance?:{count:number;minutes:number|null;days?:number;studySeconds?:number|null;missing?:number;pendingConflicts?:number};
  progress?:{planned:number;executed:number;completed:number;skipped:number;uncertain:number};
  contacts?:string[]; followUps?:string[];
  id: string; alias: string; grade: string; range: ReviewRange;

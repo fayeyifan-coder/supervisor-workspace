@@ -1,6 +1,10 @@
 export const minute = 60_000;
 const day = 1_440 * minute;
 
+export function studyHours(seconds:number|null):string {
+  return seconds===null?"未登记":(seconds/3600).toLocaleString("zh-CN",{maximumFractionDigits:2})+" 小时";
+}
+
 export function attendanceCounts(plans: readonly { studentId: string }[]): { students: number; visits: number } {
   return { students: new Set(plans.map(plan => plan.studentId)).size, visits: plans.length };
 }

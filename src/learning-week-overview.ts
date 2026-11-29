@@ -44,7 +44,8 @@ function summary(m1:DatabaseSync,student:Student,facts:WeekFacts,subject:string)
  const recorded=new Set(facts.facts.flatMap(row=>row.attendanceId?[row.attendanceId]:[]));
  const jump=(row:WeekFacts["facts"][number]):Jump=>({id:row.taskId??row.id,date:row.date,text:row.content,attendanceId:row.attendanceId,
    kind:row.taskId&&row.attendanceId?"task":"history"});
- const missing=facts.visits.filter(row=>!recorded.has(row.id)).map((row):Jump=>({id:row.id,date:shanghaiParts(row.checkIn).date,text:"实际到课尚无关联登记",attendanceId:row.id,kind:"visit"}));
+ const missing=facts.visits.filter(row=>!recorded.has(row.id)).map((row):Jump=>({id:row.id,date:row.date??shanghaiParts(row.checkIn!).date,
+   text:"实际到课尚无关联登记",attendanceId:row.grouped?null:row.id,kind:row.grouped?"history":"visit"}));
  const pending=facts.pendingTasks.filter(row=>!subject||row.subject===subject);
  const sources=[...relevant.filter(row=>row.planningNeedsReview).map(jump),...pending.filter(row=>row.planningNeedsReview).map((row):Jump=>({
    id:row.id,date:row.date,text:row.content,attendanceId:row.attendanceId,kind:row.attendanceId?"task":"history"}))];

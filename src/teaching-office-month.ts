@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import { mondayOf, shanghaiMinute, shiftDate } from "./schedule-calendar";
-import { fingerprint, readReview, type ReviewRange, type WeekFacts } from "./learning-week-review";
+import { mondayOf, shanghaiMinute, shiftDate, studyHours } from "./schedule-calendar";
+import { fingerprint, readReview, readWeekFacts, type ReviewRange, type WeekFacts } from "./learning-week-review";
 import { parentStatuses } from "./parent-follow-up";
 import { WorkspaceFault } from "./workspace-fault";
 import { officeCompletion } from "./teaching-office-model";
@@ -29,7 +29,12 @@ export function monthFacts(stores:{m1:DatabaseSync;ops:DatabaseSync;work:Databas
    .filter(r=>r!==undefined).sort((a,b)=>b.savedAt-a.savedAt)[0];
   const events=facts.contacts.filter(row=>inside(row.date,range));
   const rows=facts.facts.filter(row=>inside(row.date,range));
+  const attendance=confirmed?.facts??(facts.groupAttendance?readWeekFacts(stores,facts.studentId,range):undefined);
+  const group=attendance?.groupAttendance;
+  const label=group?"到课 "+group.days+" 天 / "+attendance!.visits.length+" 次 · 实际学习 "+studyHours(group.studySeconds)
+    +(group.missing?" · "+group.missing+" 次待补录":"")+(group.pendingConflicts?" · 有记录待核对":""):undefined;
   return {range,learning:rows.map(row=>row.date+" · "+[row.subject,row.content,officeCompletion(row.completion,row.evidence),row.problem,row.intervention].filter(Boolean).join(" · ")),
+   ...(label?{attendance:label}:{}),
    results:facts.scores.filter(row=>inside(row.date,range)).map(row=>row.date+" · "+row.title+" "+row.score+"/"+row.maximum+"（第 "+row.revision+" 版）"),
    contacts:events.filter(row=>action.has(row.id)).map(row=>row.date+" · "+row.text),
    statuses:events.filter(row=>action.has(row.id)).map(row=>row.date+" · "+action.get(row.id)+(row.next?" · 下次 "+row.next:"")),
@@ -47,4 +52,5 @@ export function feedbackFrom(weeks:OfficeMonthWeek[]){
  const body=latest?"最近一次学习记录为"+short(latest,32)+"。":scores.length?"最近一条成绩记录为"+short(scores.at(-1)!,30)+"。":"";
  return intro+body+"请与孩子一起回顾已登记的学习内容，有新的学习情况也欢迎补充。";
 }
-export const monthFingerprint=(digest:string,weeks:OfficeMonthWeek[])=>fingerprint([digest,weeks.map(w=>[w.range,w.sources,w.review?.digest])]);
+export const monthFingerprint=(digest:string,weeks:OfficeMonthWeek[])=>fingerprint([digest,weeks.map(w=>
+ w.attendance?[w.range,w.sources,w.review?.digest,w.attendance]:[w.range,w.sources,w.review?.digest])]);

@@ -65,6 +65,10 @@ export const channels = {
   scheduleWeek: "r2b:schedule-week",
   schedulePlan: "r2b:schedule-plan",
   attendanceBoard: "r2b:attendance-board",
+  groupedAttendance: "batch7b:grouped-attendance",
+  groupedAttendanceStats: "batch7b:grouped-attendance-stats",
+  groupedAttendancePending: "batch7b:grouped-attendance-pending",
+  changeGroupedAttendance: "batch7b:change-grouped-attendance",
   saveSchedulePlan: "r2b:save-schedule-plan",
   learningDay: "r2b:learning-day",
   applyLearningChange: "r2b:apply-learning-change",
@@ -241,6 +245,11 @@ export interface WorkspaceApi {
   scheduleFlexWeek(input: ScheduleWeekInput): Promise<Result<import("./recurring-schedule").FlexWindow[]>>;
   scheduleWeek(input: ScheduleWeekInput): Promise<Result<AttendancePlan[]>>;
   attendanceBoard(): Promise<Result<AttendanceBoardDay>>;
+  groupedAttendance(week:string): Promise<Result<import("./group-attendance").GroupView>>;
+  groupedAttendanceStats(from:string,to:string,studentId?:string): Promise<Result<import("./group-attendance").GroupFacts>>;
+  groupedAttendancePending():Promise<Result<import("./group-attendance-journal").GroupPending>>;
+  changeGroupedAttendance(commands:import("./group-attendance").GroupCommand[]):
+    Promise<Result<Result<import("./group-attendance").GroupResult>[]>>;
   schedulePlan(id: string): Promise<Result<AttendancePlan | null>>;
   saveSchedulePlan(input: ScheduleSaveInput): Promise<Result<AttendancePlan>>;
   exportProtection(): Promise<Result<ProtectionResult | null>>;

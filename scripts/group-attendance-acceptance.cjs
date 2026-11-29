@@ -1,0 +1,54 @@
+const assert=require("node:assert/strict");
+const {randomUUID}=require("node:crypto");
+const {join}=require("node:path");
+const {mondayOf,shanghaiParts,weekday}=require("../build/schedule-calendar.js");
+const {validateProtection}=require("../build/offline-protection.js");
+
+module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,profileShot,E,output,reopen}){
+ const day=shanghaiParts(Date.now()).date, monday=mondayOf(day), dow=weekday(day);
+ const slot=dow===0||dow===6?"am":"day";
+ const students=[];
+ for(let i=1;i<=20;i++) students.push(ok(await api("createStudent",{id:randomUUID(),alias:"合成到课学生"+String(i).padStart(2,"0"),
+  grade:"七年级",subjects:"数学",goal:"",notes:""})));
+ const ids=students.map(s=>s.id),roster=Object.fromEntries(["tue","wed","thu","fri","sat-am","sat-pm","sun-am","sun-pm"].map(key=>[key,ids]));
+ const changes=async commands=>ok(await api("changeGroupedAttendance",commands)).map(ok);
+ await changes([{kind:"template",requestId:randomUUID(),expectedRevision:0,effectiveWeek:monday,roster}]);
+ await click("启用本周安排",".group-attendance button");
+ await wait(async()=>ok(await api("groupedAttendance",monday)).enabled,"enabled group week");
+ if(dow===1) await changes(ids.map(studentId=>({kind:"visit",requestId:randomUUID(),studentId,date:day,slot,expectedRevision:0,add:true})));
+ if(dow===1){await click("精确签到",".group-attendance button");await click("今日到课","nav button");}
+ await wait(()=>ui('document.querySelectorAll(".group-attendance tbody tr input[type=checkbox]").length===20'),"20 rendered students");
+ await click("全选当前名单",".group-attendance button");
+ await click("批量确认到课",".group-attendance button");
+ await wait(()=>ui('document.querySelectorAll(".group-missing").length===20'),"unknown hours remain pending");
+ await profileShot("batch7b-duration-pending.png");
+ await click("全选当前名单",".group-attendance button");
+ await click("2 小时",".group-actions .schedule-buttons button");
+ await click("填写选中时长",".group-attendance button");
+ await wait(async()=>ok(await api("groupedAttendanceStats",day,day)).studySeconds===20*7200,"bulk duration");
+ await click("详情与调课",".group-attendance tbody tr button");
+ await wait(()=>ui('Boolean(document.querySelector(".group-details input.group-hours"))'),"individual editor");
+ await ui(`(()=>{const x=document.querySelector(".group-details input.group-hours");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(x,"1.25");x.dispatchEvent(new Event("input",{bubbles:true}));x.dispatchEvent(new Event("change",{bubbles:true}));return true;})()`);
+ await click("保存详情",".group-details button");
+ await wait(async()=>ok(await api("groupedAttendanceStats",day,day)).studySeconds===19*7200+4500,"individual correction");
+ await click("详情与调课",".group-attendance tbody tr button");
+ await profileShot("batch7b-registration.png");
+ await click("时长统计",".group-attendance button");
+ await wait(()=>ui('Boolean(document.querySelector(".group-totals"))'),"aggregate statistics view");
+ await profileShot("batch7b-statistics.png");
+ await main('(()=>{const dialog='+E+'.dialog;dialog.showOpenDialog=async()=>({canceled:false,filePaths:['+JSON.stringify(output)+']});return true;})()');
+ const backup=ok(await api("exportProtection"));
+ const packed=validateProtection(require("node:fs").readFileSync(backup.location));
+ assert.equal(packed.summary.m1Version,17);
+ const preview=ok(await api("prepareBusinessExport",{includeSourceText:false}));
+ assert.equal(preview.tables.length,47);
+ ok(await api("cancelBusinessExport",preview.token));
+ await reopen();
+ const after=ok(await api("groupedAttendanceStats",day,day));
+ assert.equal(after.count,20);
+ assert.equal(after.studySeconds,19*7200+4500);
+ assert.equal(after.missing,0);
+ return {students:20,date:day,version:17,ops:4,unknownVisible:20,batchHoursSaved:20,individualSeconds:4500,expectedSeconds:after.studySeconds,
+  reopened:true,backupSchema:packed.summary.m1Version,exportTables:preview.tables.length,screenshots:["batch7b-duration-pending.png","batch7b-registration.png","batch7b-statistics.png"]};
+};
+

@@ -1,0 +1,24 @@
+.group-attendance{max-width:1280px;margin-inline:auto}
+.group-attendance-head{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+.group-attendance-head p{margin:.1rem 0 .6rem}
+.group-attendance-head h1{margin-bottom:.25rem}
+.group-filter,.group-actions{display:flex;gap:.6rem;align-items:flex-end;flex-wrap:wrap;margin:.75rem 0}
+.group-filter label,.group-actions label{display:grid;gap:.2rem;font-size:.9rem}
+.group-attendance [aria-pressed=true]{background:#e1e9de;border-color:#60745d;color:#1e3423}
+.group-work{border:1px solid #c7cec3;background:#fafbf8;border-radius:8px;padding:1rem;margin-top:1rem}
+.group-table{overflow-x:auto}
+.group-table table{width:100%;border-collapse:collapse;text-align:left}
+.group-table th,.group-table td{padding:.55rem .6rem;border-bottom:1px solid #dce0d7;vertical-align:middle}
+.group-table td:first-child{width:4rem}
+.group-attendance input[type=checkbox]{width:1rem;height:1rem;min-width:1rem;min-height:1rem;accent-color:#30533a;vertical-align:middle}
+.group-attendance .group-hours{width:6.5rem}
+.group-missing{color:#815115;font-weight:650}
+.group-review,.group-details{border-top:1px solid #c7cec3;margin-top:1rem;padding-top:.75rem}
+.group-review h2{font-size:1.07rem}
+.group-row-quick{margin-top:.3rem}
+.group-row-quick button{padding:.22rem .45rem}
+.group-roster-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.45rem;padding:.4rem 0}
+.group-roster-grid label{display:flex;align-items:center;gap:.45rem}
+.group-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:1rem;border-block:1px solid #c7cec3;padding:.85rem 0}
+.group-totals dd{margin:.15rem 0 0;font-size:1.25rem;font-weight:650;font-variant-numeric:tabular-nums}
+@media(max-width:660px){.group-work{padding:.55rem}.group-table th,.group-table td{padding:.4rem}.group-table table{min-width:36rem}}

@@ -95,7 +95,7 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
  return {id:student.id,alias:student.alias,grade:student.grade,range:input.range,digest:weeks?monthFingerprint(snap?.sourceDigest??view.sourceDigest,weeks):snap?.sourceDigest??fingerprint([view.sourceDigest,rows]),
   ...(weeks?{weeks,feedback:feedbackFrom(weeks)}:{}),
   reviewRevision:snap?.revision??null,confirmedRevisions:options.map(row=>row.revision),outdated:Boolean(snap&&snap.sourceDigest!==view.sourceDigest),
-  attendance:{count:facts.visits.length,minutes:facts.onSiteMinutes},
+  attendance:{count:facts.visits.length,minutes:facts.onSiteMinutes,...facts.groupAttendance},
   progress:{planned:facts.plans.length,executed:facts.plans.filter(x=>x.evidence?.executed??["recorded","executed"].includes(x.execution)).length,
    completed:facts.plans.filter(x=>x.evidence?.completed??x.execution==="recorded").length,
    skipped:rows.filter(x=>x.workflowSkipped).length,uncertain:facts.facts.filter(x=>x.planningNeedsReview).length},

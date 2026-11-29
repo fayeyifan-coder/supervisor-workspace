@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import { SigninSheetPanel } from "./SigninSheetPanel";
 import type {Student,WorkspaceApi} from "./contracts";
-import {mondayOf,shanghaiParts,shiftDate} from "./schedule-calendar";
+import {mondayOf,shanghaiParts,shiftDate,studyHours} from "./schedule-calendar";
 import {officeTitles} from "./teaching-office-model";
 import type {OfficeKind,ManualMetric,Metric,OfficeEdit,OfficeGenerated,OfficeItem,OfficePreview,OfficeSource,OfficeArchiveView} from "./teaching-office-model";
 
@@ -157,6 +157,9 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
     }}><option value="">请选择</option>{item.planChoices?.map(row=><option key={row.planId+"/"+row.revision} value={row.planId+"/"+row.revision}>{row.title} · 第 {row.revision} 版</option>)}</select></label>}
     {preview.kind==="plan"&&<p>{item.selectedPlan?"当前预览已选第 "+item.selectedPlan.revision+" 版。":"选择后点击「查看并应用选定版本」。"}</p>}
     {item.outdated&&<p className="notice pending">这份已确认复盘与实时事实有差异。请核对后选择来源。</p>}
+    {item.attendance?.days!==undefined&&<p>确认到课 {item.attendance.days} 天 / {item.attendance.count} 次 · 实际学习 {studyHours(item.attendance.studySeconds??null)}
+      {Boolean(item.attendance.missing)&&" · "+item.attendance.missing+" 次待补录"}
+      {Boolean(item.attendance.pendingConflicts)&&" · "+item.attendance.pendingConflicts+" 项待核对"}</p>}
     {item.confirmedRevisions.length>1&&<label>下次预览使用的确认版本<select disabled={busy} value={revisions[item.id]??item.reviewRevision??""} onChange={e=>{const next={...revisions};if(e.target.value)next[item.id]=Number(e.target.value);else delete next[item.id];setRevisions(next);}}>
      <option value="">最新确认版</option>{item.confirmedRevisions.map(r=><option key={r} value={r}>第 {r} 版</option>)}</select></label>}
     {item.facts.length===0?<p>当前范围尚未登记学习事实。</p>:<div className="office-table-scroll"><table className="office-facts"><thead><tr><th>日期</th><th>章节与知识点</th><th>章节用时</th><th>教学完成</th><th>观察与干预</th></tr></thead>

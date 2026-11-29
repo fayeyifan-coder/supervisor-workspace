@@ -38,6 +38,7 @@ import { id as scheduleId, listFlexibleWeek, listScheduleWeek, object as schedul
 import { applyLearningChange, readAttendanceBoard, readLearningDay, readScheduleReceipt } from "./learning-api";
 import { StudentWriteRecovery } from "./student-write-recovery";
 import { OperationsPending } from "./operations-pending";
+import { GroupAttendanceJournal } from "./group-attendance-journal";
 import { ProfileWriteGate } from "./profile-write-gate";
 import { isWithin, plainFile, productionInstallRoot, productionRootOf, requireLocalDirectory, requireProductionProfile } from "./production-profile";
 import { readBackupStatus, recordSuccessfulBackup } from "./backup-status";
@@ -197,6 +198,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   app.setAppUserModelId(appId);
   const ui = session.fromPartition("supervisor-workspace-mvp-ui");
   const operationsPending = new OperationsPending(profile);
+  const groupJournal=new GroupAttendanceJournal(profile);
   const studentWrites = new StudentWriteRecovery(profile);
   const gate = new ProfileWriteGate(() => Boolean(state.pending));
   restrictSession(ui);
@@ -367,6 +369,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     ? { ok: true, value: format === 2 && Boolean(operations && database) } : denied());
   handle(channels.scheduleConfiguration, event => invokeSchedule(event, store => store.scheduleConfiguration()));
   handleWrite(channels.changeCycleSchedule, (event, raw: unknown) => invokeSchedule(event, store => {
+    groupJournal.requireSettled();
     if (operationsPending.state().kind !== "empty") throw new WorkspaceFault("recovery", "请先核对原教务请求。");
     return store.changeCycleSchedule(raw);
   }));
@@ -374,9 +377,33 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     invokeSchedule(event, (store, students) => listScheduleWeek(store, students, raw)));
   handle(channels.scheduleFlexWeek, (event, raw: unknown) => invokeSchedule(event, (store, students) => listFlexibleWeek(store, students, raw)));
   handle(channels.attendanceBoard, event => invokeSchedule(event, readAttendanceBoard));
+  handle(channels.groupedAttendance, (event, week:unknown) =>
+    invokeSchedule(event, store => store.groupedAttendance().view(week)));
+  handle(channels.groupedAttendanceStats, (event, from:unknown,to:unknown,studentId?:unknown) =>
+    invokeSchedule(event, store => store.groupedAttendance().stats(from,to,studentId)));
+  handle(channels.groupedAttendancePending,event=>invokeSchedule(event,()=>groupJournal.state()));
+  handleWrite(channels.changeGroupedAttendance, (event, commands:unknown) => invokeSchedule(event,store=>{
+    if (operationsPending.state().kind !== "empty") throw new WorkspaceFault("recovery", "请先核对原教务请求。");
+    if(!Array.isArray(commands)||!commands.length||commands.length>100)
+      throw new WorkspaceFault("invalid","请分批保存日期到课。");
+    const grouped=store.groupedAttendance();
+    groupJournal.begin(commands);
+    const results: Result<import("./group-attendance").GroupResult>[]=[];
+    for(const command of commands){
+      try { results.push({ok:true,value:grouped.apply(command)}); }
+      catch(error) {
+        const result=failure(error);
+        results.push(result);
+        if(result.code==="unknown"||result.code==="recovery"||result.code==="busy")throw error;
+      }
+    }
+    groupJournal.finish();
+    return results;
+  }));
   handle(channels.schedulePlan, (event, raw: unknown) =>
     invokeSchedule(event, (store, students) => readSchedulePlan(store, students, raw)));
   function performOperation<T>(command: Record<string, unknown>, operation: () => T): T {
+    groupJournal.requireSettled();
     const requestId = operationsPending.begin(command);
     try {
       const result = operation();
@@ -496,6 +523,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   const exportForbiddenRoots = () => [owner, dirname(app.getPath("exe")), app.getAppPath(),
     "D:\\SupervisorWorkspace\\App", "D:\\SupervisorWorkspace\\Profiles", "D:\\SupervisorWorkspace\\Logs"];
   function businessExportStores() {
+    groupJournal.requireSettled();
     if (format !== 2 || m1Version < 6 || !database) throw new WorkspaceFault("invalid", "业务导出需要五库 v6 或更新档案。");
     const stores = completeStores(format);
     if (database.hasPendingStudentEdits() || intakeStore?.hasUnsettledJobs() || operationsPending.state().kind !== "empty") throw new WorkspaceFault("recovery", "请先核对待确认的档案编辑、导入及教务请求，再生成导出。");
@@ -511,6 +539,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   }
 
   async function requireSwitchReady(event: IpcMainInvokeEvent, freeze = false) {
+    groupJournal.requireSettled();
     if (!isTrusted(event, window)) throw new WorkspaceFault("invalid", "工作窗口已经变化，请重试。");
     if (state.pending) throw new WorkspaceFault("conflict", "档案切换已确认，工作台正在退出。");
     for (const store of completeStores(format)) store.protectionConnection();
@@ -544,6 +573,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   }
 
   handle(channels.exportProtection, event => protect(event, async () => {
+    groupJournal.requireSettled();
     const stores = completeStores(format);
     const choice = await dialog.showOpenDialog(window, {
       title: "选择新备份所在的上级目录", properties: ["openDirectory"], defaultPath: production?.exports,

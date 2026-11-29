@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import type {WorkspaceApi} from "./contracts";
 import type {ReviewNotes,ReviewRange,ReviewSave,ReviewView,WeekFacts} from "./learning-week-review";
-import {mondayOf,shanghaiParts,shiftDate} from "./schedule-calendar";
+import {mondayOf,shanghaiParts,shiftDate,studyHours} from "./schedule-calendar";
 
 const blank:ReviewNotes={evaluation:"",issues:"",next:"",parent:""};
 const completeness:Record<string,string>={complete:"完成",partial:"部分完成",incomplete:"未完成",in_progress:"已开始",skipped:"已跳过",done:"详细任务已登记完成"};
@@ -18,6 +18,9 @@ function FactSources({facts:f}:{facts:WeekFacts}){
  return <div className="weekly-review-facts">
   <p><strong>实际到课 {f.visits.length} 次</strong> · 在校时长 {f.onSiteMinutes===null?"未登记":f.onSiteMinutes+" 分钟"}
    {f.visitsWithoutCheckout>0&&" · "+f.visitsWithoutCheckout+" 次缺少签退"}</p>
+  {f.groupAttendance&&<p>到课 {f.groupAttendance.days} 天 · 实际学习 {studyHours(f.groupAttendance.studySeconds)}
+    {f.groupAttendance.missing>0&&" · "+f.groupAttendance.missing+" 次时长待补录"}
+    {f.groupAttendance.pendingConflicts>0&&" · "+f.groupAttendance.pendingConflicts+" 项到课待核对"}</p>}
   <details open><summary>实际学习与教师干预（{f.facts.length}）</summary>
    {!f.facts.length?<p>尚未登记学习事实。</p>:<ul className="student-source-list">{f.facts.map(row=><li key={row.id}>
     <strong>{row.date} · {row.subject||"学科未登记"} · {row.content}</strong>
