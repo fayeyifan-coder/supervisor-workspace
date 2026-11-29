@@ -73,7 +73,7 @@ test('monthly communication uses clipped dates and preserves later week blocks',
  assert.equal(monthRanges('2027-01')[0].from,'2027-01-01');
  const book=new Workbook(), ws=book.addWorksheet('合成旧表转换结构');
  for(let r=1;r<=32;r++)for(let c=1;c<=9;c++)ws.getCell(r,c).font={name:'Microsoft YaHei',size:10};
- for(const cell of ['A1:I1','A2:I2','C5:I6','C7:I9','C10:I11','C12:I13','C14:I16','C17:I18',
+ for(const cell of ['A1:I1','A2:I2','A5:B5','A6:B6','A7:B9','A10:B11','A12:B12','A13:B13','A14:B16','A17:B18','A19:B19','A20:B20','A21:B23','A24:B25','A26:B26','A27:B27','A28:B30','A31:B32','C5:I6','C7:I9','C10:I11','C12:I13','C14:I16','C17:I18',
   'C19:I20','C21:I23','C24:I25','C26:I27','C28:I30','C31:I32'])ws.mergeCells(cell);
  ws.getCell('F4').value='合成原样学生';
  const src=await loadOfficeLayout(Buffer.from(await book.xlsx.writeBuffer()),'parent');

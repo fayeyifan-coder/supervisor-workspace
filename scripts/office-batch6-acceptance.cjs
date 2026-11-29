@@ -12,7 +12,7 @@ const {emptyPlan}=require('../build/study-plan-model.js');
 async function fixtures(output){
  const specs={
   progress:{rows:30,cols:15,merges:['A1:O1','G2:J2','B30:O30','A3:A9','A10:A18','A19:A22','A23:A25','A26:A29','M3:M5','N3:N5','O3:O5']},
-  parent:{rows:32,cols:9,merges:['A1:I1','A2:I2','C5:I6','C7:I9','C10:I11','C12:I13','C14:I16','C17:I18','C19:I20','C21:I23','C24:I25','C26:I27','C28:I30','C31:I32']},
+  parent:{rows:32,cols:9,merges:['A1:I1','A2:I2','A5:B5','A6:B6','A7:B9','A10:B11','A12:B12','A13:B13','A14:B16','A17:B18','A19:B19','A20:B20','A21:B23','A24:B25','A26:B26','A27:B27','A28:B30','A31:B32','C5:I6','C7:I9','C10:I11','C12:I13','C14:I16','C17:I18','C19:I20','C21:I23','C24:I25','C26:I27','C28:I30','C31:I32']},
   weekly:{rows:24,cols:15,merges:['A1:O1','A2:O2','A3:C3','G3:H3','J3:M3','D3:D4','E3:E4','F3:F4','I3:I4','N3:N4','O3:O4']},
  };
  const locations={};

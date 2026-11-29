@@ -18,7 +18,7 @@ export async function loadOfficeLayout(bytes:Buffer,kind:OfficeKind):Promise<Wor
  const merges=mergeList(main);
  if(kind==="weekly"&&(main.rowCount<5||main.columnCount<15||!["A1:O1","A3:C3","G3:H3","J3:M3"].every(range=>merges.includes(range))))
   fail("复盘模板需采用已登记的 A:O 表头与合并结构。");
- if(kind==="parent"&&(main.rowCount<32||main.columnCount<9||!["A1:I1","A2:I2","C5:I6","C7:I9","C28:I30","C31:I32"].every(range=>merges.includes(range))))
+ if(kind==="parent"&&(main.rowCount<32||main.columnCount<9||!["A1:I1","A2:I2","A5:B5","A7:B9","A10:B11","C5:I6","C7:I9","C28:I30","C31:I32"].every(range=>merges.includes(range))))
   fail("家校沟通模板需采用已登记的四周 A1:I32 版式。");
  if(kind==="progress"&&(main.rowCount<30||main.columnCount<15||
   !["A1:O1","G2:J2","B30:O30",...blocks.map(([a,b])=>"A"+a+":A"+b)].every(range=>merges.includes(range))||
@@ -157,14 +157,17 @@ export async function parentWorkbook(source:Worksheet,item:OfficeItem,manual:Off
   const sheet=copyLayout(book,source,index?"家校沟通（续）":"家校沟通",32,9);
   sheet.getCell("A1").value="家校沟通表";
   sheet.getCell("A2").value=item.alias+" · "+item.grade+" · "+item.range.from.slice(0,7)+(index?"（续）":"");
-  for(const [cell,label] of Object.entries({A3:"时间",C3:"年级",E3:"督学日期",F3:"学生",G3:"学生情况",I3:"家长",A4:"",C4:item.grade,F4:item.alias}))sheet.getCell(cell).value=label;
+  for(const [cell,label] of Object.entries({A3:"时间",C3:"年级",E3:"督学日期",F3:"学生",G3:"学生情况",I3:"家长",A4:"",C4:item.grade}))sheet.getCell(cell).value=label;
+  const height=(r:number,min:number)=>{const row=sheet.getRow(r);row.height=Math.max(row.height??24,min);};
+  height(4,42);compact(sheet,"F4",item.alias,extra,"学生姓名");
+  sheet.getCell("F4").alignment={...sheet.getCell("F4").alignment,vertical:"middle",wrapText:true};
   for(const [pos,week] of weeks.slice(index,index+4).entries()){
    const start=monthSlots[pos], label="第 "+(index+pos+1)+" 周";
    const text=week.range.from+" 至 "+week.range.to;
-   sheet.getCell("A"+start).value=label+"学生情况";
-   sheet.getCell("A"+(start+1)).value="时间和方式";
-   sheet.getCell("A"+(start+2)).value="学习与解决方案";
-   sheet.getCell("A"+(start+5)).value="沟通记录与结果";
+   for(const [offset,title] of [[0,label+"学生情况"],[1,"时间和方式"],[2,"学习与解决方案"],[5,"沟通记录与结果"]] as const){
+    const cell=sheet.getCell("A"+(start+offset));cell.value=title;
+    cell.alignment={...cell.alignment,vertical:"middle",wrapText:true};height(start+offset,32);
+   }
    compact(sheet,"C"+start,text,extra,label+"日期");
    compact(sheet,"C"+(start+2),[...week.learning,...week.results,...week.concerns,
     week.review?.evaluation,week.review?.issues,week.review?.next].filter(Boolean).join("；"),extra,label+"学习与跟进依据");

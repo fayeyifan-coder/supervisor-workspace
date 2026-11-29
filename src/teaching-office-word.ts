@@ -1,4 +1,5 @@
 import type { OfficeItem } from "./teaching-office-model";
+import { shanghaiParts } from "./schedule-calendar";
 import { WorkspaceFault } from "./workspace-fault";
 
 const escape=(value:string)=>value.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;"}[c]!));
@@ -11,8 +12,9 @@ export async function executionPlanDocx(item:OfficeItem,generated:string):Promis
  if(!plan)throw new WorkspaceFault("invalid","请先选择该学生的执行计划版本。");
  const ZIP=require("./jszip.runtime.js") as typeof import("jszip"),zip=new ZIP();
  const {fields}=plan;
+ const local=shanghaiParts(Date.parse(generated));
  const main=[paragraph("学习规划执行版本",true),paragraph(item.alias+" · "+item.grade),
-  paragraph(fields.title,true),paragraph("第 "+plan.revision+" 版 · 生效 "+plan.effectiveOn+" · 生成 "+generated),
+  paragraph(fields.title,true),paragraph("第 "+plan.revision+" 版 · 生效 "+plan.effectiveOn+" · 生成 "+local.date+" "+local.time+"（北京时间）"),
   paragraph("执行范围 "+[plan.startsOn,plan.endsOn].filter(Boolean).join(" 至 ")),
   paragraph("生成件来源：已保存执行计划。机构 Word 原件在学习规划档案中。")];
  for(const [label,value] of [["学期",fields.term],["规划姓名",fields.learner],["规划年级",fields.grade],["学科",fields.subjects.join("、")],
