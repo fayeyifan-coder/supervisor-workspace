@@ -3,6 +3,7 @@ import { mondayOf, shanghaiMinute, shiftDate } from "./schedule-calendar";
 import { fingerprint, readReview, type ReviewRange, type WeekFacts } from "./learning-week-review";
 import { parentStatuses } from "./parent-follow-up";
 import { WorkspaceFault } from "./workspace-fault";
+import { officeCompletion } from "./teaching-office-model";
 import type { OfficeMonthWeek } from "./teaching-office-model";
 
 export function monthRanges(month:string):ReviewRange[]{
@@ -28,7 +29,7 @@ export function monthFacts(stores:{m1:DatabaseSync;ops:DatabaseSync;work:Databas
    .filter(r=>r!==undefined).sort((a,b)=>b.savedAt-a.savedAt)[0];
   const events=facts.contacts.filter(row=>inside(row.date,range));
   const rows=facts.facts.filter(row=>inside(row.date,range));
-  return {range,learning:rows.map(row=>row.date+" · "+[row.subject,row.content,row.problem,row.intervention].filter(Boolean).join(" · ")),
+  return {range,learning:rows.map(row=>row.date+" · "+[row.subject,row.content,officeCompletion(row.completion,row.evidence),row.problem,row.intervention].filter(Boolean).join(" · ")),
    results:facts.scores.filter(row=>inside(row.date,range)).map(row=>row.date+" · "+row.title+" "+row.score+"/"+row.maximum+"（第 "+row.revision+" 版）"),
    contacts:events.filter(row=>action.has(row.id)).map(row=>row.date+" · "+row.text),
    statuses:events.filter(row=>action.has(row.id)).map(row=>row.date+" · "+action.get(row.id)+(row.next?" · 下次 "+row.next:"")),

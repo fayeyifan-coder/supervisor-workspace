@@ -8,16 +8,12 @@ import { monthFacts, monthRanges, feedbackFrom, monthFingerprint } from "./teach
 import { studentPlanViews } from "./study-plan-versions";
 import { readWeeklyManagement } from "./learning-week-overview";
 import { WorkspaceFault } from "./workspace-fault";
+import { officeCompletion } from "./teaching-office-model";
 import type { ManualMetric, Metric, OfficeEdit, OfficeInput, OfficeItem, OfficePreview } from "./teaching-office-model";
 
 type Stores = {m1: DatabaseSync; ops: DatabaseSync; work: DatabaseSync};
 const fail = (message: string): never => { throw new WorkspaceFault("invalid", message); };
 export const officeDigest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-const labels: Record<string, string> = {
- complete:"明确完成", partial:"部分完成", incomplete:"未完成", skipped:"跳过", unassessed:"完成程度未评估",
- "完成":"明确完成", "已完成":"明确完成", "部分完成":"部分完成", "未完成":"未完成",
-};
-
 export function officeInput(raw: unknown): OfficeInput {
  const r=planObject(raw);
  if(!["progress","parent","weekly","plan"].includes(String(r.kind))||!["prefer-confirmed","confirmed","live"].includes(String(r.source)))fail("请选择教学文档及事实来源。");
@@ -76,10 +72,9 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
   const detail=!snap&&row.taskId?query.get(row.taskId,student.id):undefined;
   const duration=!row.evidence?.skipped&&row.completion!=="skipped"&&detail?.task_count===1&&typeof detail.actual_start==="number"&&typeof detail.actual_end==="number"&&detail.actual_end>detail.actual_start
    ?Math.floor((detail.actual_end-detail.actual_start)/60000):null;
-  const completion=row.evidence?.teaching;
-  const state=(row.evidence?.skipped||row.completion==="skipped")?"跳过":labels[completion??row.completion]??"完成程度未评估";
+  const state=officeCompletion(row.completion,row.evidence);
   return {id:row.id,date:row.date,subject:row.subject,content:row.content,topic:String(detail?.knowledge_points??""),minutes:duration,
-   completion:state,tags:row.tags??[],issue:[row.problem,row.detailOrigin?.observation].filter(Boolean).join("；"),
+   completion:state,workflowSkipped:Boolean(row.evidence?.skipped||row.completion==="skipped"),tags:row.tags??[],issue:[row.problem,row.detailOrigin?.observation].filter(Boolean).join("；"),
    intervention:row.intervention??"",next:row.next??""};
  });
  const scores=facts.scores.map(row=>row.date+" · "+row.subject+" · "+row.title+" "+row.score+"/"+row.maximum+"（第 "+row.revision+" 版）");
@@ -103,7 +98,7 @@ function project(stores:Stores,student:Student,view:ReviewView,input:OfficeInput
   attendance:{count:facts.visits.length,minutes:facts.onSiteMinutes},
   progress:{planned:facts.plans.length,executed:facts.plans.filter(x=>x.evidence?.executed??["recorded","executed"].includes(x.execution)).length,
    completed:facts.plans.filter(x=>x.evidence?.completed??x.execution==="recorded").length,
-   skipped:rows.filter(x=>x.completion==="跳过").length,uncertain:facts.facts.filter(x=>x.planningNeedsReview).length},
+   skipped:rows.filter(x=>x.workflowSkipped).length,uncertain:facts.facts.filter(x=>x.planningNeedsReview).length},
   followUps:facts.followUps.map(row=>[row.date,row.text,row.next].filter(Boolean).join(" · ")),
   contacts:facts.contacts.map(row=>row.date+" · "+row.text),
   facts:rows,evaluations:snap?.notes.evaluation??"",issues:snap?.notes.issues??"",next:[snap?.notes.next,...rows.map(r=>r.next)].filter(Boolean).join("\n"),

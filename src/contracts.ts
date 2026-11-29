@@ -13,7 +13,7 @@ export const channels = {
   parentFollowUp: "mvp:parent-follow-up",
   createParentConcern: "mvp:create-parent-concern",
   appendParentFollowUp: "mvp:append-parent-follow-up",
-  officeHistory:"b6:history",officeBackup:"b6:backup",officeRestore:"b6:restore",officeAttach:"b6:attach",
+  officeOpenArchive:"b6:open-archive",officeHistory:"b6:history",officeBackup:"b6:backup",officeRestore:"b6:restore",officeAttach:"b6:attach",
   copyOfficeFeedback: "b6:copy-feedback",
   prepareOffice: "b6:prepare-office", generateOffice: "b6:generate-office", openOffice: "b6:open-office",
   studentRecordVersion: "mvp:student-record-version",
@@ -250,9 +250,10 @@ export interface WorkspaceApi {
   resolveStudentWrite(action: StudentWriteAction, requestId?: string): Promise<Result<null>>;
   prepareOffice(input: import("./teaching-office-model").OfficeInput):Promise<Result<import("./teaching-office-model").OfficePreview|null>>;
   generateOffice(input: import("./teaching-office-model").OfficeWrite):Promise<Result<import("./teaching-office-model").OfficeGenerated[]|null>>;
+  officeOpenArchive(id:string):Promise<Result<null>>;
   officeHistory():Promise<Result<import("./teaching-office-model").OfficeArchiveView>>;
-  officeBackup():Promise<Result<{path:string;files:number;sha256:string}|null>>;
-  officeRestore():Promise<Result<{records:number;templates:number}|null>>;
+  officeBackup():Promise<Result<{path:string;files:number;sha256:string;excludedPending:number}|null>>;
+  officeRestore():Promise<Result<{records:number;templates:number;excludedPending:number}|null>>;
   officeAttach(id:string,mode:"final"|"relink"):Promise<Result<true|null>>;
   copyOfficeFeedback(text:string):Promise<Result<null>>;
   openOffice(token:string, id:string):Promise<Result<null>>;

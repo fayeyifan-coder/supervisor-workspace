@@ -176,8 +176,8 @@ test('archive retains final versions and detects missing, tampered and unrelated
  assert.equal(backup.files,5);
  const dest=new OfficeArchive(p.join(dir,'独立恢复'));
  await assert.rejects(dest.restore(backup.path,new Set()),/学生身份/);
- assert.deepEqual(await dest.restore(backup.path,new Set([student])),{records:2,templates:1});
- assert.deepEqual(await dest.restore(backup.path,new Set([student])),{records:2,templates:1});
+ assert.deepEqual(await dest.restore(backup.path,new Set([student])),{records:2,templates:1,excludedPending:0});
+ assert.deepEqual(await dest.restore(backup.path,new Set([student])),{records:2,templates:1,excludedPending:0});
  assert.equal((await dest.list()).entries.length,2);
  await fs.appendFile(p.join(backup.path,'doc-'+final.id,'document.xlsx'),'synthetic changed byte');
  await assert.rejects(dest.restore(backup.path,new Set([student])),/摘要/);
@@ -196,4 +196,119 @@ test('monthly detection keeps the fixed older score while office notes retain op
  assert(record.includes('第 1 版'));
  assert(record.includes('90.25/150.50'));
  assert(Array.isArray(result.items[0].followUps));
+});
+
+for(const kind of ['progress','weekly'])test(kind+' locks archived edits after an output conflict and uses explicit version identity',async t=>{
+ const fs=require('node:fs/promises'),os=require('node:os'),p=require('node:path');
+ const {OfficeArchive}=require('../build/teaching-office-archive.js'),{OfficeFiles}=require('../build/teaching-office-files.js');
+ const {officeDigest}=require('../build/teaching-office.js');
+ const dir=await fs.mkdtemp(p.join(os.tmpdir(),'office-output-conflict-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const template=await progressFixture(), layout=await loadOfficeLayout(template,'progress');
+ const f=exportFixture(t,2,16), stores={m1:f.m1.protectionConnection(),ops:f.operations.protectionConnection(),work:f.work.protectionConnection()};
+ const draft=prepareOffice(stores,f.m1.students(),{kind,source:'live',range:{from:'2026-11-23',to:'2026-11-29'},studentIds:null},template);
+ const [target,second]=draft.items, editId=kind==='weekly'?second.id:target.id;
+ const archive=new OfficeArchive(p.join(dir,'档案')), files=new OfficeFiles(archive);
+ const save=archive.save.bind(archive);
+ let conflictPath;
+ archive.save=async(...args)=>{
+  const saved=await save(...args);
+  if(!conflictPath){
+   conflictPath=p.join(dir,'sw-teaching-'+draft.token,saved.displayName);
+   await fs.writeFile(conflictPath,'合成留存文件',{flag:'wx'});
+  }
+  return saved;
+ };
+ files.set(draft,layout,template);
+ const edit=evaluation=>({id:editId,evaluation,issues:'',next:'',metrics:[]});
+ const request={token:draft.token,edits:[edit('合成旧评价')]};
+ const initial=await files.generate(request,dir,[]), old=initial[0];
+ assert(old.archiveId&&!old.path);
+ assert.match(old.message,/外部输出待重试/);
+ assert.equal(initial.length,kind==='weekly'?1:2);
+ if(kind==='progress')assert(initial[1].path);
+ assert.equal(await fs.readFile(conflictPath,'utf8'),'合成留存文件');
+ await assert.rejects(files.generate({...request,edits:[edit('合成新评价')]},undefined,[]),/创建新版本/);
+ const freshDir=p.join(dir,'新输出目录');await fs.mkdir(freshDir);
+ const [retry]=await files.generate({...request,selectDestination:true},freshDir,[]);
+ assert(retry.path&&retry.archiveId===old.archiveId);
+ assert.equal(retry.sha256,old.sha256);
+ const previousBytes=await fs.readFile(retry.path);
+ const changed={...request,edits:[edit('合成新评价')],newVersions:{[target.id]:old.archiveId}};
+ const replaced=await files.generate(changed,undefined,[]), next=replaced[0];
+ assert(next.path&&next.path!==retry.path);
+ assert.notEqual(next.archiveId,old.archiveId);
+ assert.equal((await files.generate(changed,undefined,[]))[0].archiveId,next.archiveId);
+ await assert.rejects(files.generate({...request,newVersions:{[target.id]:old.archiveId}},undefined,[]),/创建新版本/);
+ if(kind==='progress')assert.deepEqual(replaced[1],initial[1]);
+ const listed=(await archive.list()).entries;
+ assert.equal(listed.length,kind==='weekly'?2:3);
+ const prior=listed.find(x=>x.record.id===old.archiveId).record;
+ const current=listed.find(x=>x.record.id===next.archiveId).record;
+ assert.equal(prior.manual[0].evaluation,'合成旧评价');
+ assert.equal(current.manual[0].evaluation,'合成新评价');
+ assert.equal(current.previousId,prior.id);
+ assert.deepEqual(await fs.readFile(retry.path),previousBytes);
+ assert.deepEqual(await fs.readFile((await archive.document(prior.id)).path),previousBytes);
+});
+
+test('sealed backup rejects incomplete output and resumes a verified partial restore',async t=>{
+ const fs=require('node:fs/promises'),os=require('node:os'),p=require('node:path');
+ const {OfficeArchive}=require('../build/teaching-office-archive.js'),{officeDigest}=require('../build/teaching-office.js');
+ const dir=await fs.mkdtemp(p.join(os.tmpdir(),'office-seal-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const root=p.join(dir,'归档'), source=new OfficeArchive(root),template=await progressFixture(),student=randomUUID();
+ const old=await source.save({status:'generated',kind:'progress',format:'xlsx',displayName:'合成入口.xlsx',
+  range:{from:'2026-11-23',to:'2026-11-29'},templateVersion:'合成模板',templateSha256:officeDigest(template),createdAt:'2026-11-29T00:00:00Z',
+  sources:[{studentId:student,digest:'synthetic',reviewRevision:2}],manual:[]},template,template);
+ const first=(await source.document(old.id)).path;
+ const signed=p.join(dir,'合成签字件.xlsx');await fs.writeFile(signed,Buffer.concat([template,Buffer.from('synthetic signature')]));
+ const final=await source.attachFinal(old.id,signed);
+ const pending=p.join(root,'.pending-synthetic');await fs.mkdir(pending);
+ await fs.writeFile(p.join(pending,'document.xlsx'),'synthetic partial');
+ const b=await source.backup(dir,[]);
+ assert.equal(b.excludedPending,1);
+ const manifestPath=p.join(b.path,'office-backup.json'),markerPath=p.join(b.path,'office-backup.complete');
+ const manifest=await fs.readFile(manifestPath),marker=await fs.readFile(markerPath);
+ assert.equal(officeDigest(manifest),b.sha256);
+ assert.equal(marker.toString(),'sw-office-documents-v1\n'+b.sha256+'\n');
+ assert(!JSON.parse(manifest).files.some(x=>x.path.includes('pending')));
+ const destPath=p.join(dir,'恢复库'),dest=new OfficeArchive(destPath),students=new Set([student]);
+ await fs.rename(markerPath,markerPath+'.partial');
+ await assert.rejects(dest.restore(b.path,students),/完成标记/);
+ await fs.rename(markerPath+'.partial',markerPath);
+ await fs.appendFile(manifestPath,' ');
+ await assert.rejects(dest.restore(b.path,students),/清单摘要不符/);
+ assert(!(await fs.stat(destPath).catch(()=>undefined)));
+ await fs.writeFile(manifestPath,manifest);
+ await fs.mkdir(destPath);
+ const tname='template-'+old.templateSha256+'.xlsx';
+ await fs.writeFile(p.join(destPath,tname),'synthetic conflict');
+ await assert.rejects(dest.restore(b.path,students),/冲突/);
+ assert.equal(await fs.readFile(p.join(destPath,tname),'utf8'),'synthetic conflict');
+ assert.equal((await dest.list()).entries.length,0);
+ await fs.unlink(p.join(destPath,tname));
+ const stage=p.join(destPath,'.pending-file-'+tname);
+ await fs.writeFile(stage,template);await fs.link(stage,p.join(destPath,tname));
+ assert.deepEqual(await dest.restore(b.path,students),{records:2,templates:1,excludedPending:1});
+ assert(!(await fs.stat(stage).catch(()=>undefined)));
+ assert.deepEqual(await dest.restore(b.path,students),{records:2,templates:1,excludedPending:1});
+ assert.deepEqual((await dest.document(old.id)).data,await fs.readFile(first));
+ assert.deepEqual((await dest.document(final.id)).data,await fs.readFile(signed));
+ assert.deepEqual(await fs.readFile(p.join(destPath,tname)),template);
+ const archived=(await dest.document(final.id)).path;
+ await fs.appendFile(archived,'synthetic mismatch');
+ await assert.rejects(dest.document(final.id),/摘要不符/);
+ await fs.unlink(archived);
+ await assert.rejects(dest.document(final.id),/缺失/);
+ await dest.relink(final.id,signed);
+ assert.deepEqual((await dest.document(final.id)).data,await fs.readFile(signed));
+});
+
+test('office completion preserves teacher assessment and skipped workflow together',()=>{
+ const {officeCompletion}=require('../build/teaching-office-model.js');
+ assert.equal(officeCompletion('complete',{teaching:'complete',skipped:true}),'明确完成（流程跳过）');
+ assert.equal(officeCompletion('partial',{teaching:'partial',skipped:true}),'部分完成（流程跳过）');
+ assert.equal(officeCompletion('skipped',{teaching:'unassessed',skipped:true}),'跳过');
+ assert.equal(officeCompletion('done',{teaching:'unassessed',skipped:false}),'完成程度未评估');
 });

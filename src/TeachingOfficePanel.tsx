@@ -18,25 +18,33 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
  const [preview,setPreview]=useState<OfficePreview>(),[edits,setEdits]=useState<Record<string,OfficeEdit>>({});
  const [planChoices,setPlanChoices]=useState<NonNullable<import("./teaching-office-model").OfficeInput["plans"]>>({});
  const [revisions,setRevisions]=useState<Record<string,number>>({});
+ const [versions,setVersions]=useState<Record<string,string>>({});
  const [outcomes,setOutcomes]=useState<OfficeGenerated[]>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
  const [active,setActive]=useState<string>(),item=preview?.items.find(row=>row.id===active);
  const [metric,setMetric]=useState<ManualMetric>({factId:"",metric:"before",value:"",unit:"%",source:""});
  const draft=item&&(edits[item.id]??fallback(item));
- const dirty=Object.keys(edits).length>0||metric.value!==""||metric.source!=="";
+ const unit=(id:string)=>preview?.kind==="weekly"?preview.items[0]?.id??id:id;
+ const outcomeFor=(id:string)=>outcomes?.find(row=>row.id===unit(id));
+ const isLocked=(id:string)=>Boolean(outcomeFor(id)?.archiveId&&!versions[unit(id)]);
+ const confirmed=item&&outcomeFor(item.id),generated=Boolean(item&&isLocked(item.id));
+ const dirty=Object.keys(edits).some(id=>!isLocked(id))||Object.keys(versions).length>0||metric.value!==""||metric.source!=="";
  useEffect(()=>{if(mode==="archive")void fetchHistory();},[mode]);
  async function fetchHistory(){
   setBusy(true);
   try{const r=await api.officeHistory();if(r.ok)setHistory(r.value);else setNotice(r.message);}
   catch{setNotice("无法读取文档归档。");}finally{setBusy(false);}
  }
- async function archiveAction(action:"backup"|"restore"|"final"|"relink",id?:string){
+ async function archiveAction(action:"backup"|"restore"|"final"|"relink"|"open",id?:string){
+  if(action==="restore"&&!window.confirm("请确认所选文档备份属于当前档案的对应来源。恢复会逐份核对版本，已有不同文件将保留。"))return;
   setBusy(true);setNotice("");
   try{
    if(action==="backup"){
-    const result=await api.officeBackup();if(!result.ok)setNotice(result.message);else if(result.value)setNotice("已验证 "+result.value.files+" 个文件 · "+result.value.path);
+    const result=await api.officeBackup();if(!result.ok)setNotice(result.message);else if(result.value)setNotice("已验证 "+result.value.files+" 个文件"+(result.value.excludedPending?" · 排除 "+result.value.excludedPending+" 项未完成归档":"")+" · "+result.value.path);
    }else if(action==="restore"){
-    const result=await api.officeRestore();if(!result.ok)setNotice(result.message);else if(result.value){await fetchHistory();setNotice("已核对 "+result.value.records+" 份文档与 "+result.value.templates+" 份模板。");}
-   }else if(id){
+    const result=await api.officeRestore();if(!result.ok)setNotice(result.message);else if(result.value){await fetchHistory();setNotice("已核对 "+result.value.records+" 份文档与 "+result.value.templates+" 份模板。"+(result.value.excludedPending?"原备份排除了 "+result.value.excludedPending+" 项未完成归档。":""));}
+   }else if(id&&action==="open"){
+    const result=await api.officeOpenArchive(id);if(!result.ok){await fetchHistory();setNotice(result.message);}
+   }else if(id&&(action==="final"||action==="relink")){
     const result=await api.officeAttach(id,action);if(!result.ok)setNotice(result.message);else if(result.value)await fetchHistory();
    }
   }catch{setNotice("文档操作未完成，请保留原件并检查本机目录。");}finally{setBusy(false);}
@@ -57,25 +65,26 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
    const r=await api.prepareOffice({kind,range:selectedRange,source,studentIds:scope==="active"?null:ids,revisions,plans:planChoices});
    if(!r.ok){setNotice(r.message);return;}
    if(!r.value)return;
-   setPreview(r.value);setEdits({});setOutcomes(undefined);setActive(r.value.items[0]?.id);setMetric(old=>({...old,factId:"",value:"",source:""}));
+   setPreview(r.value);setEdits({});setVersions({});setOutcomes(undefined);setActive(r.value.items[0]?.id);setMetric(old=>({...old,factId:"",value:"",source:""}));
   }catch{setNotice("无法准备教学文档。");}
   finally{setBusy(false);}
  }
- async function generate(){
+ async function generate(selectDestination=false){
   if(!preview)return;
   if(metric.value||metric.source){setNotice("请先添加或清除未确认的手填指标。");return;}
   setBusy(true);setNotice("");
   try{
-   const r=await api.generateOffice({token:preview.token,edits:Object.values(edits)});
+   const r=await api.generateOffice({token:preview.token,edits:Object.values(edits),newVersions:versions,selectDestination});
    if(!r.ok){setNotice(r.message);return;}
    if(!r.value)return;
    setOutcomes(r.value);
-   if(r.value.every(row=>row.path))setEdits({});
+   const failed=new Set(r.value.filter(row=>row.versionFailed).map(row=>row.id));
+   setVersions(previous=>Object.fromEntries(Object.entries(previous).filter(([id])=>failed.has(id))));
   }catch{setNotice("生成中断，请重试本次预览。");}
   finally{setBusy(false);}
  }
  function patch(values:Partial<OfficeEdit>){
-  if(!item||!draft)return;
+  if(!item||!draft||isLocked(item.id))return;
   setEdits(previous=>({...previous,[item.id]:{...draft,...values}}));
  }
  function changeMetric(kind:Metric){
@@ -86,7 +95,6 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
   try{const result=await api.openOffice(preview.token,id);if(!result.ok)setNotice(result.message);}
   catch{setNotice("无法打开文档。");}
  }
- const generated=outcomes?.some(r=>r.id===item?.id&&r.path)??false;
  return <section className="schedule-page teaching-office" aria-label="教学办公" data-profile-switch-draft={dirty||busy?"":undefined}>
   <header className="schedule-heading"><div><h1>教学办公中心</h1><p className="muted">校对、生成与本机归档</p></div></header>
   <div className="schedule-buttons office-nav" aria-label="教学办公功能">{([["generate","生成教学文档"],["signin","生成签到表"],["archive","文档归档与备份"]] as const).map(([key,title])=><button key={key} className="secondary" type="button" disabled={busy} aria-pressed={mode===key} onClick={()=>{setMode(key);setNotice("");}}>{title}</button>)}</div>
@@ -97,12 +105,14 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
    <div className="schedule-buttons"><button type="button" disabled={busy} onClick={()=>void archiveAction("backup")}>独立备份文档</button>
     <button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("restore")}>恢复文档备份</button>
     <button type="button" className="secondary" disabled={busy} onClick={()=>void fetchHistory()}>核对文件摘要</button></div>
-   {history&&<><p className="muted">{history.location}</p>{history.unfinished>0&&<p role="alert">有 {history.unfinished} 项写入未完成，请保留现场。</p>}
+   {history&&<><p className="muted">{history.location}</p>{history.unfinished>0&&<p role="alert">有 {history.unfinished} 项写入未完成。本次独立备份会排除这些暂存项，请保留原目录。</p>}
     {history.entries.length===0?<p>尚未生成或登记文档。</p>:<ul className="student-source-list">{history.entries.map(({record,path,integrity})=><li key={record.id}>
      <strong>{record.displayName}</strong><p>{record.range.from} 至 {record.range.to} · {record.sources.length} 名 · {record.status==="final"?"已登记最终件":"确认生成"} · {integrity==="ok"?"摘要一致":integrity==="missing"?"文件缺失":"摘要不符"}</p>
      <p className="muted">{path}</p><details><summary>版本与来源</summary><p>{record.templateVersion} · {record.templateSha256}</p><p>{record.createdAt} · SHA256 {record.sha256}</p>
       <p>{record.sources.map(row=>students.find(s=>s.id===row.studentId)?.alias??"未找到学生").join("、")}</p>
       <p>{record.manual.length} 份人工校对记录</p>{record.manual.map(row=><p key={row.id}>{[row.evaluation,row.issues,row.next,row.feedback].filter(Boolean).join(" · ")}</p>)}</details>
+     {integrity==="ok"&&<button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("open",record.id)}>打开归档文件</button>}
+     {integrity==="mismatch"&&<p role="alert">摘要不符，已停止打开。请保留异常文件并核对原备份。</p>}
      {integrity==="missing"?<button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("relink",record.id)}>重新定位原文件</button>:
       <button type="button" className="secondary" disabled={busy} onClick={()=>void archiveAction("final",record.id)}>登记人工编辑或签字件</button>}
     </li>)}</ul>}</>}
@@ -129,11 +139,15 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
    {preview.skipped.length>0&&<ul>{preview.skipped.map(r=><li key={r.id}>{r.alias} · {r.message}</li>)}</ul>}
    {preview.items.length>0&&<div className="schedule-buttons">
     <label>查看学生<select data-office-review-student value={active} disabled={busy} onChange={e=>{setActive(e.target.value);setMetric(m=>({...m,factId:""}));}}>{preview.items.map(row=><option value={row.id} key={row.id}>{row.alias}</option>)}</select></label>
-    {(!outcomes||outcomes.some(r=>!r.path))&&<button type="button" className="primary" disabled={busy} onClick={()=>void generate()}>{outcomes?"重试未生成文档":"确认批量生成"}</button>}
-    <button type="button" className="secondary" disabled={busy} onClick={()=>{if(allowReset()){setPreview(undefined);setEdits({});setOutcomes(undefined);setMetric(m=>({...m,value:"",source:""}));}}}>关闭预览</button>
+    {(!outcomes||outcomes.some(r=>!r.path)||Object.keys(versions).length>0)&&<button type="button" className="primary" disabled={busy} onClick={()=>void generate()}>{Object.keys(versions).length?"确认生成新版本":outcomes?"重试待输出文档":"确认批量生成"}</button>}
+    {outcomes?.some(r=>r.archiveId&&!r.path)&&Object.keys(versions).length===0&&<button type="button" className="secondary" disabled={busy} onClick={()=>void generate(true)}>换目录重试输出</button>}
+    <button type="button" className="secondary" disabled={busy} onClick={()=>{if(allowReset()){setPreview(undefined);setEdits({});setVersions({});setOutcomes(undefined);setMetric(m=>({...m,value:"",source:""}));}}}>关闭预览</button>
    </div>}
    {item&&draft&&<div>
     <p>{item.alias} · {item.grade} · {item.range.from} 至 {item.range.to} · {item.reviewRevision?"已确认复盘第 "+item.reviewRevision+" 版":"实时事实"}</p>
+    {confirmed?.archiveId&&<div className="notice pending"><p>{generated?(confirmed.path?"已确认归档并输出。":"已确认归档，外部输出待重试。"):"正在编辑新版本，先前归档保留。"}</p>
+     {generated&&preview.kind!=="plan"&&<button type="button" className="secondary" disabled={busy} onClick={()=>setVersions(v=>({...v,[unit(item.id)]:confirmed.archiveId!}))}>修改并创建新版本</button>}
+    </div>}
     {item.planChoices&&<><label>执行版本<select disabled={busy} value={planChoices[item.id]?planChoices[item.id].planId+"/"+planChoices[item.id].revision:""} onChange={e=>{
      const [planId,revision]=e.target.value.split("/");const next={...planChoices};if(planId)next[item.id]={planId,revision:Number(revision)};else delete next[item.id];setPlanChoices(next);
     }}><option value="">请选择</option>{item.planChoices.map(row=><option key={row.planId+"/"+row.revision} value={row.planId+"/"+row.revision}>{row.title} · 第 {row.revision} 版 · {row.effectiveOn}</option>)}</select></label>
@@ -171,7 +185,7 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
    </div>}
   </section>}
   {outcomes&&<section className="panel"><h2>生成结果</h2><p className="muted">可在 Excel 或 WPS 中使用 Ctrl+P 查看打印预览。</p><ul>
-   {outcomes.map(row=><li key={row.id}>{row.alias} · {row.path?"已生成并归档":row.message}
+   {outcomes.map(row=><li key={row.id}>{row.alias} · {row.versionFailed?row.message:row.path?"已生成并归档":row.message}
     {row.path&&<><button type="button" className="secondary" onClick={()=>void show(row.id)}>打开文档</button><details><summary>查看位置</summary><p>{row.path}</p></details></>}</li>)}
   </ul></section>}
   </div>

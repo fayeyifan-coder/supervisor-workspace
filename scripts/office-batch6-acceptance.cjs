@@ -127,3 +127,4 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  await writeFile(join(output,'office-batch-timing.json'),JSON.stringify(evidence,null,2));
  return evidence;
 };
+module.exports.fixtures=fixtures;

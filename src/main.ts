@@ -746,6 +746,11 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     if(await shell.openPath(path))throw new WorkspaceFault("failed","无法打开生成的文件，请检查本机 Excel 或 WPS。");
     return null;
   }));
+  handle(channels.officeOpenArchive,(event,id:unknown)=>protect(event,async()=>{
+    const {path}=await officeArchive.document(id);
+    if(await shell.openPath(path))throw new WorkspaceFault("failed","无法打开归档文件，请检查本机 Office 应用。");
+    return null;
+  }));
   handle(channels.officeHistory,event=>protect(event,()=>officeArchive.list()));
   handle(channels.officeBackup,event=>protect(event,async()=>{
     const destination=await dialog.showOpenDialog(window,{title:"选择本机文档独立备份目录",properties:["openDirectory"],defaultPath:production?.exports});

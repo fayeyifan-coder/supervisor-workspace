@@ -12,7 +12,16 @@ export interface OfficeInput {
  revisions?: Record<string, number>;
  plans?: Record<string,{planId:string;revision:number}>;
 }
+const completionLabels:Record<string,string>={complete:"明确完成",partial:"部分完成",incomplete:"未完成",
+ "完成":"明确完成","已完成":"明确完成","部分完成":"部分完成","未完成":"未完成"};
+export function officeCompletion(completion:string,evidence?:{teaching:string;skipped:boolean}){
+ const teaching=completionLabels[evidence?.teaching??completion];
+ const skipped=evidence?.skipped||completion==="skipped";
+ if(skipped)return teaching?teaching+"（流程跳过）":"跳过";
+ return teaching??"完成程度未评估";
+}
 export interface OfficeFact {
+ workflowSkipped?:boolean;
  id: string; date: string; subject: string; content: string; topic: string; minutes: number | null;
  completion: string; tags: string[]; issue: string; intervention: string; next: string;
 }
@@ -35,8 +44,8 @@ export interface OfficePreview {
  token: string; kind: OfficeKind; templateSha256: string; items: OfficeItem[];
  skipped: { id: string; alias: string; message: string }[];
 }
-export interface OfficeGenerated { id: string; alias: string; path?: string; archiveId?:string; message?: string; sha256?: string; bytes?: number }
-export interface OfficeWrite { token: string; edits: OfficeEdit[] }
+export interface OfficeGenerated { id: string; alias: string; path?: string; archiveId?:string; message?: string; versionFailed?:boolean; sha256?: string; bytes?: number }
+export interface OfficeWrite { token: string; edits: OfficeEdit[]; newVersions?:Record<string,string>; selectDestination?:boolean }
 
 export interface OfficeDocumentRecord {
  schema:1; id:string; kind:OfficeKind|"signin"; format:"xlsx"|"docx"; status:"generated"|"final"; previousId?:string; displayName:string;
