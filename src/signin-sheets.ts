@@ -142,6 +142,12 @@ export function signinPhones(preview: SigninPreview, raw: unknown): Map<string,s
   return phones;
 }
 
+const signinPrintSheets = {
+  weekday: [["Sheet2",30]],
+  saturday: [["周六8-10",33],["周六10-12",33],["2-4",34],["4-6",32]],
+  sunday: [["8-10",32],["2-4",31],["10-12",32],["4-6",33]],
+} as const;
+
 export async function signinWorkbook(template: Buffer, preview: SigninPreview, rawTeacher: unknown, phones: ReadonlyMap<string,string>=new Map()): Promise<Buffer> {
   const teacher=typeof rawTeacher==="string"?rawTeacher.trim():"";
   if(!/^[\p{L}\p{M}·]{1,24}$/u.test(teacher))invalid("请为本次签到表填写统一的负责老师姓名。");
@@ -150,7 +156,10 @@ export async function signinWorkbook(template: Buffer, preview: SigninPreview, r
   const book = new Excel.Workbook();
   try { await book.xlsx.load(new Uint8Array(template).buffer); }
   catch { invalid("无法打开签到表模板，请选择本地 .xlsx 原件。"); }
-  if (book.worksheets.length !== preview.groups.length) invalid("模板工作表数量与所选签到表类型不一致。");
+  const registered=signinPrintSheets[preview.input.kind];
+  if(book.worksheets.length!==preview.groups.length||book.worksheets.length!==registered.length||
+    book.worksheets.some((sheet,index)=>sheet.name!==registered[index][0]))
+    invalid("模板工作表名称或顺序与选定的原件类型不一致。");
   const mappedGroups=new Set<number>();
   const edits=book.worksheets.map((sheet,index)=>{
     if(sheet.getCell("A3").text.trim()!=="学生姓名"||sheet.getCell("B3").text.trim()!=="联系电话")
@@ -172,7 +181,7 @@ export async function signinWorkbook(template: Buffer, preview: SigninPreview, r
       invalid("负责老师字段含局部文字样式，请使用机构认可的可填写原件。");
     values.set("A2",current.replace(field,(_value,label:string)=>label+teacher));
     const rows:number[]=[];
-    for(let row=5;row<=sheet.rowCount;row++){
+    for(let row=5;row<=registered[index][1];row++){
       const name=sheet.getCell(row,1),phone=sheet.getCell(row,2);
       if(!name.style.border||!phone.style.border||!hasTemplateCell(sheet,name.address)||!hasTemplateCell(sheet,phone.address))break;
       for(let col=3;col<=sheet.columnCount;col++)
@@ -185,10 +194,6 @@ export async function signinWorkbook(template: Buffer, preview: SigninPreview, r
       const member=group.members[position];
       putTemplateText(sheet,values,"A"+row,member?.alias??"");
       putTemplateText(sheet,values,"B"+row,member?phones.get(member.studentId)??"":"");
-    }
-    for(let row=rows.at(-1)!+1;row<=sheet.rowCount;row++){
-      const name=sheet.getCell(row,1),phone=sheet.getCell(row,2);
-      if(name.value!==null||phone.value!==null)invalid("签到模板名单区之外存在内容，请核对原件。");
     }
     return values;
   });

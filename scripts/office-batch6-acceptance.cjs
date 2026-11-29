@@ -17,7 +17,8 @@ async function fixtures(output){
  };
  const locations={};
  for(const [kind,spec] of Object.entries(specs)){
-  const workbook=new Workbook(),sheet=workbook.addWorksheet('合成机构模板');
+  const workbook=new Workbook(),sheet=workbook.addWorksheet(kind==='progress'?'Sheet1':'合成机构模板');
+  if(kind==='progress'){workbook.addWorksheet('Sheet2');workbook.addWorksheet('Sheet3');}
   for(let row=1;row<=spec.rows;row++){
    sheet.getRow(row).height=kind==="weekly"&&row>=5?70:24;
    for(let col=1;col<=spec.cols;col++){
@@ -105,8 +106,10 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  const month=monthRanges('2027-02'), range={from:month[0].from,to:month.at(-1).to};
  const parent=await generate('parent',range);
  const team=await generate('weekly',week);
- const plan=await api('prepareOffice',{kind:'plan',source:'live',range:week,studentIds:[first.id],plans:{[first.id]:{planId,revision:1}}});
- assert.equal(plan.code,'invalid');
+ const plan=ok(await api('prepareOffice',{kind:'plan',source:'live',range:week,studentIds:[first.id],plans:{[first.id]:{planId,revision:1}}}));
+ await picker(output);
+ const [unlinked]=ok(await api('generateOffice',{token:plan.token,edits:[]}));
+ assert.match(unlinked.message,/绑定了原件/);
  await click('文档归档与备份','.teaching-office button');
  await wait(()=>ui('document.querySelector(".teaching-office").innerText.includes("独立备份文档")'));
  await wait(()=>ui('document.querySelector(".teaching-office").innerText.includes("摘要一致")'));

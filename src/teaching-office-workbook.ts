@@ -21,14 +21,20 @@ export async function loadOfficeLayout(bytes:Buffer,kind:OfficeKind,legacy=false
  const main=book.worksheets[0];
  if(!main||main.state!=="visible"&&main.state!==undefined)fail("找不到可用的模板首张工作表。");
  const merges=mergeList(main);
- if(kind==="weekly"&&(main.rowCount<5||main.columnCount<15||!["A1:O1","A3:C3","G3:H3","J3:M3"].every(range=>merges.includes(range))))
-  fail("复盘模板需采用已登记的 A:O 表头与合并结构。");
+ if(kind==="weekly"){
+  if(book.worksheets.some(sheet=>sheet.state==="hidden"||sheet.state==="veryHidden"||sheet.rowCount<5||sheet.columnCount!==15||
+   !["A1:O1","A3:C3","G3:H3","J3:M3"].every(range=>mergeList(sheet).includes(range))))
+    fail("复盘专属副本的每张工作表须采用已核对的 A:O 十五栏和原表头。");
+  for(const sheet of book.worksheets)for(let row=5;row<=sheet.rowCount;row++)
+   if(Array.from({length:15},(_,index)=>sheet.getCell(row,index+1)).some(cell=>cell.value!==null))
+     fail("复盘模板含历史正文。请选择机构确认已清空正文的专属副本。");
+ }
  if(kind==="parent"&&(main.rowCount<32||main.columnCount<9||!["A1:I1","A2:I2","A5:B5","A7:B9","A10:B11","C5:I6","C7:I9","C28:I30","C31:I32"].every(range=>merges.includes(range))))
   fail("家校沟通模板需采用已登记的四周 A1:I32 版式。");
- if(kind==="progress"&&(main.rowCount<30||main.columnCount<15||
+ if(kind==="progress"&&(book.worksheets.map(sheet=>sheet.name).join(",")!=="Sheet1,Sheet2,Sheet3"||main.rowCount<30||main.columnCount<15||
   !["A1:O1","G2:J2","B30:O30",...blocks.map(([a,b])=>"A"+a+":A"+b)].every(range=>merges.includes(range))||
   !Object.entries(progressHeaders).every(([cell,text])=>main.getCell(cell).text.trim()===text)))fail("模板与本机登记的周进度表结构不符。");
- for(const sheet of book.worksheets.slice(1)){
+ for(const sheet of kind==="weekly"?[]:book.worksheets.slice(1)){
   if(sheet.actualRowCount>0)fail("辅助工作表含原有数据。请使用机构确认可复用的空白模板，工作表不会被删除或重建。");
  }
  return {template:bytes,sheets:book.worksheets,format:legacy?"xls":"xlsx"};
@@ -99,27 +105,36 @@ export function officeWorkbook(kind:OfficeKind,layout:OfficeLayout,item:OfficeIt
 }
 
 export async function teamWorkbook(layout:OfficeLayout,items:OfficeItem[],edits:Map<string,OfficeEdit>):Promise<Buffer>{
- const sheet=layout.sheets[0],values=new Map<string,string>(),slots:number[]=[];
- for(let row=5;row<=sheet.rowCount;row++){
-  if(!["A","B","C"].every(col=>hasTemplateCell(sheet,col+row)))break;
-  slots.push(row);
- }
- if(items.length>slots.length)fail("原周复盘模板只有 "+slots.length+" 个可填写的学生位置，请先核对名单。");
- for(const [index,row] of slots.entries()){
-  const item=items[index],manual=item&&edits.get(item.id);
-  const put=(col:string,text:string)=>putTemplateText(sheet,values,col+row,text);
-  put("A",item?String(index+1):"");
-  put("B",item?.alias??"");put("C",item?.grade??"");
-  put("D",item?.attendance?.minutes!=null?item.attendance.minutes+" 分钟":"");
-  put("E",""); // This institution indicator has no verified data.
-  put("F",item?.contacts?.join("；")??"");
-  put("G",item?.plans.map(withoutRevision).join("；")??"");
-  put("H",item?[...item.facts.map(f=>f.content+" · "+f.completion),...item.checks.map(withoutRevision)].join("；"):"");
-  const habits=item?.facts.flatMap(f=>f.tags)??[];
-  for(const [col,pattern] of [["I",/作业/],["J",/草稿/],["K",/笔记/],["L",/审题/],["M",/错题/]] as const)
-   put(col,[...new Set(habits.filter(h=>pattern.test(h)))].join("；"));
-  put("N",item?[manual?.issues??item.issues,...item.facts.flatMap(f=>[f.issue,f.intervention])].filter(Boolean).join("；"):"");
-  put("O",item?[manual?.evaluation??item.evaluations,manual?.next??item.next,...(item.followUps??[])].filter(Boolean).join("；"):"");
- }
- return applyLayout(layout,values);
+ const sections=layout.sheets.map(sheet=>{
+  const slots:number[]=[];
+  for(let row=5;row<=sheet.rowCount;row++){
+   if(!["A","B","C"].every(col=>hasTemplateCell(sheet,col+row)))break;
+   slots.push(row);
+  }
+  return {sheet,slots};
+ });
+ const capacity=sections.reduce((total,section)=>total+section.slots.length,0);
+ if(items.length>capacity)fail("原周复盘模板只有 "+capacity+" 个可填写的学生位置，请先核对名单。");
+ let next=0;
+ const filled=sections.map(({sheet,slots})=>{
+  const values=new Map<string,string>();
+  for(const row of slots){
+   const index=next++,item=items[index],manual=item&&edits.get(item.id);
+   const put=(col:string,text:string)=>putTemplateText(sheet,values,col+row,text);
+   put("A",item?String(index+1):"");
+   put("B",item?.alias??"");put("C",item?.grade??"");
+   put("D",item?.attendance?.minutes!=null?item.attendance.minutes+" 分钟":"");
+   put("E",""); // This institution indicator has no verified data.
+   put("F",item?.contacts?.join("；")??"");
+   put("G",item?.plans.map(withoutRevision).join("；")??"");
+   put("H",item?[...item.facts.map(f=>f.content+" · "+f.completion),...item.checks.map(withoutRevision)].join("；"):"");
+   const habits=item?.facts.flatMap(f=>f.tags)??[];
+   for(const [col,pattern] of [["I",/作业/],["J",/草稿/],["K",/笔记/],["L",/审题/],["M",/错题/]] as const)
+    put(col,[...new Set(habits.filter(h=>pattern.test(h)))].join("；"));
+   put("N",item?[manual?.issues??item.issues,...item.facts.flatMap(f=>[f.issue,f.intervention])].filter(Boolean).join("；"):"");
+   put("O",item?[manual?.evaluation??item.evaluations,manual?.next??item.next,...(item.followUps??[])].filter(Boolean).join("；"):"");
+  }
+  return values;
+ });
+ return fillTemplate(layout.template,filled);
 }

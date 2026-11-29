@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, link, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { OfficeLayout } from "./teaching-office-workbook";
+import { fillWordPlan, verifyWordPagination, type LinkedWordPlan } from "./teaching-office-word";
 import { requireExportDestination } from "./business-export-files";
 import { planId, planObject } from "./study-plans";
 import { officeDigest, officeEdits } from "./teaching-office";
@@ -32,7 +33,7 @@ export async function publishOfficeFile(folder:string,leaf:string,data:Buffer){
 
 type Confirmation={record:OfficeDocumentRecord;signature:string;version:number;output?:string};
 type OfficeSession={
- preview:OfficePreview;layout?:OfficeLayout;template?:Buffer;parent?:string;folder?:string;
+ preview:OfficePreview;layout?:OfficeLayout;template?:Buffer;wordPlans?:ReadonlyMap<string,LinkedWordPlan>;parent?:string;folder?:string;
  directories:Map<string,string>;confirmed:Map<string,Confirmation>;
 };
 
@@ -48,8 +49,8 @@ function editSignature(preview:OfficePreview,items:OfficeItem[],edits:Map<string
 export class OfficeFiles{
  private current?:OfficeSession;
  constructor(private readonly archive:OfficeArchive){}
- set(preview:OfficePreview, layout?:OfficeLayout,template?:Buffer){
-  this.current={preview,layout,template,directories:new Map(),confirmed:new Map()};
+ set(preview:OfficePreview, layout?:OfficeLayout,template?:Buffer,wordPlans?:ReadonlyMap<string,LinkedWordPlan>){
+  this.current={preview,layout,template,wordPlans,directories:new Map(),confirmed:new Map()};
  }
  private get(token:unknown){
   const current=this.current;
@@ -63,7 +64,7 @@ export class OfficeFiles{
  async generate(raw:unknown,parent:string|undefined,forbidden:readonly string[]):Promise<OfficeGenerated[]>{
   const r=planObject(raw),draft=this.get(r.token),edits=officeEdits(draft.preview,r.edits);
   const weekly=draft.preview.kind==="weekly";
-  if(draft.preview.kind==="plan")throw new WorkspaceFault("invalid","请选择已核验的机构原始 Word 文件。");
+  const word=draft.preview.kind==="plan";
   const groups=weekly?(draft.preview.items.length?[draft.preview.items]:[]):draft.preview.items.map(item=>[item]);
   const amendments=r.newVersions===undefined?{}:planObject(r.newVersions);
   if(Object.keys(amendments).length>groups.length||Object.keys(amendments).some(id=>!draft.confirmed.has(id)))
@@ -102,10 +103,14 @@ export class OfficeFiles{
     try{
      const at=new Date().toISOString(),version=(previous?.version??0)+1;
      const base=weekly?"学生周复盘-"+item.range.from:(index+1)+"-"+stem(item.alias)+"-"+item.range.from+"-"+officeTitles[draft.preview.kind];
-     const format=draft.layout!.format;
+     const source=word?draft.wordPlans?.get(item.id):undefined;
+     if(word&&(!source||!item.selectedPlan))throw new WorkspaceFault("invalid","请选择绑定了原件的计划版本并重新预览。");
+     const format=source?"docx":draft.layout!.format;
      const name=base+(version>1?"-v"+version:"")+"."+format;
-     const bytes=weekly?await teamWorkbook(draft.layout!,items,edits):await officeWorkbook(draft.preview.kind,draft.layout!,item,edits.get(item.id),at);
-     const record=await this.archive.save({kind:draft.preview.kind,range:item.range,templateSha256:draft.preview.templateSha256,
+     const bytes=source?await fillWordPlan(source,item.selectedPlan!.fields):weekly
+      ?await teamWorkbook(draft.layout!,items,edits):await officeWorkbook(draft.preview.kind,draft.layout!,item,edits.get(item.id),at);
+     if(source)await verifyWordPagination(source.bytes,bytes);
+     const record=await this.archive.save({kind:draft.preview.kind,range:item.range,templateSha256:source?.sha256??draft.preview.templateSha256,
       templateVersion:"机构原件定点填写",format,
       sources:items.map(row=>({studentId:row.id,digest:row.digest,reviewRevision:row.reviewRevision,planId:row.selectedPlanId,
        planRevision:row.selectedPlan?.revision})),manual:items.flatMap(row=>edits.has(row.id)?[edits.get(row.id)!]:[]),

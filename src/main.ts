@@ -23,7 +23,7 @@ import { readTracking } from "./learning-tracking";
 import { readReview } from "./learning-week-review";
 import { officeDigest, officeInput, prepareOffice } from "./teaching-office";
 import { loadOfficeLayout } from "./teaching-office-workbook";
-import { rejectUnmappedOfficeWord } from "./teaching-office-word";
+import type { LinkedWordPlan } from "./teaching-office-word";
 import { OfficeArchive } from "./teaching-office-archive";
 import { OfficeFiles } from "./teaching-office-files";
 import {applyBackupPageLimit,readBackupCapacity} from "./backup-capacity";
@@ -709,7 +709,21 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     if(m1Version<16||!database||!operations||!workLog)throw new WorkspaceFault("invalid","教学办公需要 v16 或更新档案。");
     businessExportStores();
     const input=officeInput(raw);
-    if(input.kind==="plan")rejectUnmappedOfficeWord();
+    if(input.kind==="plan"){
+      const m1=database.protectionConnection();
+      const preview=prepareOffice({m1,ops:operations.protectionConnection(),work:workLog.protectionConnection()},
+       database.students(),input,Buffer.from("linked-institutional-word-original"));
+      const originals=new Map<string,LinkedWordPlan>();
+      for(const item of preview.items){
+        if(!item.selectedPlanId)continue;
+        const plan=listStudyPlans(m1,item.id).find(row=>row.id===item.selectedPlanId);
+        if(!plan?.source)continue;
+        const original=studyPlanSource(m1,item.id,plan.id);
+        originals.set(item.id,{bytes:original.bytes,initial:plan.initial,sha256:original.metadata.sha256});
+      }
+      office.set(preview,undefined,undefined,originals);
+      return preview;
+    }
     const choice=await dialog.showOpenDialog(window,{title:"选择本机教学文档原件",properties:["openFile"],
       filters:[{name:"Excel 工作簿",extensions:input.kind==="parent"?["xls","xlsx"]:["xlsx"]}]});
     if(choice.canceled)return null;

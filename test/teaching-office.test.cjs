@@ -7,8 +7,8 @@ const {prepareOffice,officeEdits}=require('../build/teaching-office.js');
 const {exportFixture}=require('./export-fixture.cjs');
 
 async function progressFixture(){
- const book=new Workbook(), ws=book.addWorksheet('合成进度模板');
- book.addWorksheet('合成原空白副表');
+ const book=new Workbook(), ws=book.addWorksheet('Sheet1');
+ book.addWorksheet('Sheet2');book.addWorksheet('Sheet3');
  for(let r=1;r<=30;r++)for(let c=1;c<=15;c++)ws.getCell(r,c).font={name:'Microsoft YaHei',size:10};
  for(const addr of ['A1:O1','G2:J2','B30:O30','A3:A9','A10:A18','A19:A22','A23:A25','A26:A29','M3:M5','N3:N5','O3:O5'])ws.mergeCells(addr);
  const headers={A2:'时间',B2:'学习章节',C2:'每章节用时',D2:'每章节学前正答率',E2:'每章节学后正答率',F2:'健康度',G2:'习惯评价',
@@ -35,7 +35,7 @@ test('weekly progress changes mapped values only and refuses extra dates or over
   metrics:[{factId:first,metric:'before',value:'81',unit:'%',source:'合成后台'}]}]);
  const buffer=await progressWorkbook(layout,item,edits.get(student));
  const book=new Workbook();await book.xlsx.load(buffer);
- assert.deepEqual(book.worksheets.map(s=>s.name),['合成进度模板','合成原空白副表']);
+ assert.deepEqual(book.worksheets.map(s=>s.name),['Sheet1','Sheet2','Sheet3']);
  const ws=book.worksheets[0];
  assert.equal(ws.getCell('A1').value,'合成固定进度表');
  assert.equal(ws.getCell('G3').value,'合成固定习惯提示');
@@ -90,7 +90,7 @@ test('monthly communication preserves the original weeks and refuses extra block
  assert.equal(feedbackFrom([]),'');
  const item={id:randomUUID(),alias:'合成新生',grade:'七年级',range:{from:ranges[0].from,to:ranges.at(-1).to},digest:'synthetic',facts:[],weeks,feedback:draft};
  await assert.rejects(parentWorkbook(src,item,undefined),/四个周块/);
- const buffer=await parentWorkbook(src,{...item,weeks:weeks.slice(0,4)},undefined);
+ const buffer=await parentWorkbook(src,{...item,weeks:weeks.slice(0,4)},{feedback:'合成待发送沟通初稿'});
  const output=new Workbook();await output.xlsx.load(buffer);
  assert.deepEqual(output.worksheets.map(s=>s.name),['合成旧表转换结构','原空白附表']);
  const sheet=output.worksheets[0];
@@ -98,6 +98,8 @@ test('monthly communication preserves the original weeks and refuses extra block
  assert.equal(sheet.getCell('F4').value,'合成新生');
  assert.equal(sheet.getCell('A26').value,'固定第四周');
  assert(sheet.getCell('C28').text.includes('合成事实3'));
+ assert.equal(sheet.getCell('C31').value,null);
+ assert(!sheet.getRows(1,32).some(row=>row.values.includes('合成待发送沟通初稿')));
  await require('./template-diff.cjs').assertLayout(template,buffer,[new Set(['C4','F4',...[5,12,19,26].flatMap(row=>['C'+row,'C'+(row+2),'C'+(row+5)])])]);
 });
 
@@ -122,9 +124,58 @@ test('group review fills existing rows, retains original headers and refuses exc
  await assert.rejects(teamWorkbook(layout,[...rows,rows[0]],new Map()),/20 个可填写/);
 });
 
-test('execution Word refuses an unregistered institutional layout',()=>{
- const {rejectUnmappedOfficeWord}=require('../build/teaching-office-word.js');
- assert.throws(()=>rejectUnmappedOfficeWord(),/尚未登记可定点填写/);
+test('linked Word export keeps all package parts and style markup, refuses overflow and leaves original immutable',async()=>{
+ const {fillWordPlan}=require('../build/teaching-office-word.js');
+ const {parseStudyPlan,studyPlanWordSlots}=require('../build/study-plan-docx.js');
+ const ZIP=require('jszip');
+ const z=new ZIP(), p=value=>'<w:p><w:pPr><w:spacing w:after="60"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>'+value+'</w:t></w:r></w:p>';
+ const table=rows=>'<w:tbl>'+rows.map(row=>'<w:tr>'+row.map(value=>'<w:tc>'+p(value)+'</w:tc>').join('')+'</w:tr>').join('')+'</w:tbl>';
+ const ns='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+ z.file('[Content_Types].xml','<Types/>');
+ z.file('word/header1.xml','<w:hdr xmlns:w="'+ns+'">'+p('合成固定页眉')+'</w:hdr>');
+ z.file('word/footer1.xml','<w:ftr xmlns:w="'+ns+'">'+p('合成固定页脚')+'</w:ftr>');
+ z.file('word/document.xml','<w:document xmlns:w="'+ns+'"><w:body>'+p('合成学习规划')+p('姓名：合成学生')
+  +table([['姓名','合成学生','年级','六年级','学科','数学']])+p('学习目标：合成每周教学目标')+table([['固定栏目','合成固定文字']])
+  +table([['十一月','第1周'],['数学','合成周计划任务']])+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>');
+ const original=await z.generateAsync({type:'nodebuffer'}),originalCopy=Buffer.from(original);
+ const initial=parseStudyPlan(original).fields,current=structuredClone(initial);
+ current.entries[0].content='仿写周计划任务';
+ current.goals='更新每周教学目标';
+ current.learner='合成学员';
+ const source={bytes:original,initial,sha256:'synthetic'};
+ const output=await fillWordPlan(source,current),before=await ZIP.loadAsync(original),after=await ZIP.loadAsync(output);
+ assert.deepEqual(original,originalCopy);
+ assert.deepEqual(await fillWordPlan(source,initial),original);
+ for(const name of ['[Content_Types].xml','word/header1.xml','word/footer1.xml'])assert.equal(await before.file(name).async('string'),await after.file(name).async('string'));
+ const redact=value=>value.replace(/(<w:t>)[^<]*(<\/w:t>)/gu,'$1$2');
+ assert.equal(redact(await before.file('word/document.xml').async('string')),redact(await after.file('word/document.xml').async('string')));
+ const readback=studyPlanWordSlots(output);
+ assert(readback.cells.some(c=>c.text==='仿写周计划任务'));
+ assert(readback.cells.some(c=>c.text==='姓名：合成学员'));
+ assert(readback.cells.some(c=>c.text==='学习目标：更新每周教学目标'));
+ await assert.rejects(fillWordPlan(source,{...current,goals:'合成超出原版式'.repeat(40)}),/容量/);
+ await assert.rejects(fillWordPlan(source,{...current,entries:[...current.entries,current.entries[0]]}),/增删/);
+});
+
+test('clean weekly sheets fill in original order and refuse templates with historic bodies',async()=>{
+ const {teamWorkbook}=require('../build/teaching-office-workbook.js');
+ const book=new Workbook();
+ for(const name of ['合成教师','合成教师 2']){
+  const sheet=book.addWorksheet(name);
+  for(let c=1;c<=15;c++){sheet.getColumn(c).width=20;sheet.getCell(5,c).font={name:'微软雅黑',size:10};}
+  for(const m of ['A1:O1','A2:O2','A3:C3','G3:H3','J3:M3'])sheet.mergeCells(m);
+  sheet.getCell('A2').value='合成固定励志文字';
+ }
+ const template=Buffer.from(await book.xlsx.writeBuffer()),layout=await loadOfficeLayout(template,'weekly');
+ const make=alias=>({id:randomUUID(),alias,grade:'六年级',range:{from:'2027-02-01',to:'2027-02-07'},digest:'synthetic',facts:[],plans:[],checks:[]});
+ const output=await teamWorkbook(layout,[make('合成甲'),make('合成乙')],new Map()),checked=new Workbook();
+ await checked.xlsx.load(output);
+ assert.deepEqual(checked.worksheets.map(s=>s.name),['合成教师','合成教师 2']);
+ assert.deepEqual(checked.worksheets.map(s=>s.getCell('B5').text),['合成甲','合成乙']);
+ assert.deepEqual(checked.worksheets.map(s=>s.getCell('A2').text),[...Array(2)].map(()=> '合成固定励志文字'));
+ await require('./template-diff.cjs').assertLayout(template,output,[new Set(['A5','B5','C5']),new Set(['A5','B5','C5'])]);
+ book.worksheets[1].getCell('B5').value='合成旧名单';
+ await assert.rejects(loadOfficeLayout(Buffer.from(await book.xlsx.writeBuffer()),'weekly'),/历史正文/);
 });
 test('draft batch retries partial archive failure without duplicating successful records',async t=>{
  const fs=require('node:fs/promises'),os=require('node:os'),p=require('node:path'),{OfficeArchive}=require('../build/teaching-office-archive.js');

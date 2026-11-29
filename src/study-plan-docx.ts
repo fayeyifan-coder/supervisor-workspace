@@ -45,14 +45,17 @@ function documentPart(input: Buffer): Buffer {
   return document;
 }
 
-interface Extracted { cells: PlanSourceCell[]; paragraphs: PlanSourceCell[]; tables: PlanSourceCell[][][]; notes: Set<string> }
-function readDocument(document: Buffer): Extracted {
+export interface WordTextSlot {start:number;end:number;offset:number;text:string}
+interface Extracted { slots:Map<string,WordTextSlot[]>;cells: PlanSourceCell[]; paragraphs: PlanSourceCell[]; tables: PlanSourceCell[][][]; notes: Set<string> }
+function readDocument(document: Buffer, collectSlots=false): Extracted {
   const Runtime=require("./saxes.runtime.js") as { SaxesParser: typeof SaxesParser };
   const parser=new Runtime.SaxesParser({xmlns:true});
-  const result: Extracted={cells:[],paragraphs:[],tables:[],notes:new Set()};
+  const result: Extracted={slots:new Map(),cells:[],paragraphs:[],tables:[],notes:new Set()};
   const stack:string[]=[];
   const tableStack: {number:number; rows:PlanSourceCell[][]; row?:PlanSourceCell[]; cell?:PlanSourceCell; column:number}[]=[];
-  const paragraphStack: {depth:number;text:string;cell?:PlanSourceCell}[]=[];
+  const paragraphStack: {depth:number;text:string;cell?:PlanSourceCell;slots:WordTextSlot[]}[]=[];
+  let xml: string;
+  let currentText:WordTextSlot|undefined;
   let body=false, paragraph=0, total=0;
   parser.on("doctype",()=>invalid("不支持包含 XML 文档类型声明的原件。"));
   parser.on("error",()=>invalid("DOCX 正文 XML 无效。"));
@@ -78,7 +81,8 @@ function readDocument(document: Buffer): Extracted {
       if(!Number.isInteger(span)||span<1||span>128)invalid("DOCX 合并单元格跨度无效。");
       table.cell.span=span;
     } else if(name==="vMerge"&&table?.cell){table.cell.merge=val==="restart"?"start":"continue";}
-    else if(name==="p"){paragraphStack.push({depth:stack.length,text:"",cell:table?.cell});}
+    else if(name==="p"){paragraphStack.push({depth:stack.length,text:"",cell:table?.cell,slots:[]});}
+    else if(name==="t"&&collectSlots&&paragraphStack.length>0){currentText={start:parser.position,end:0,offset:paragraphStack.at(-1)!.text.length,text:""};}
     else if(["drawing","pict","object","ins","del","footnoteReference","endnoteReference","sdt","instrText","altChunk"].includes(name)){
       result.notes.add("图像、字段、修订或特殊内容需对照原件，全文原件会保留。");
     } else if(name==="tab"||name==="br"||name==="cr"){
@@ -87,11 +91,21 @@ function readDocument(document: Buffer): Extracted {
   });
   parser.on("text",text=>{
     const current=paragraphStack.at(-1);
-    if(body&&current&&stack.at(-1)==="t"){current.text+=text;total+=text.length;if(total>planTextLimit)invalid("正文文本超过解析上限。");}
+    if(body&&current&&stack.at(-1)==="t"){current.text+=text;if(currentText)currentText.text+=text;total+=text.length;if(total>planTextLimit)invalid("正文文本超过解析上限。");}
   });
   parser.on("closetag",()=>{
     const name=stack.at(-1),current=paragraphStack.at(-1), table=tableStack.at(-1);
+    if(name==="t"&&currentText){
+      const end=xml.lastIndexOf("</",parser.position-1);
+      if(end>=currentText.start&&xml.slice(end,parser.position).startsWith("</"))current?.slots.push({...currentText,end});
+      currentText=undefined;
+    }
     if(name==="p"&&current?.depth===stack.length){
+      if(collectSlots&&current.slots.length){
+        const key=current.cell?.ref??"p"+(paragraph+1);
+        const base=current.cell?.text.length?current.cell.text.length+1:0;
+        result.slots.set(key,[...(result.slots.get(key)??[]),...current.slots.map(slot=>({...slot,offset:base+slot.offset}))]);
+      }
       paragraphStack.pop();
       if(current.cell){current.cell.text+=(current.cell.text?"\n":"")+current.text;}
       else {
@@ -107,8 +121,7 @@ function readDocument(document: Buffer): Extracted {
     if(result.cells.length>2000)invalid("正文段落和单元格过多，请拆分文档。");
     stack.pop();
   });
-  let xml: string;
-  try{xml=new TextDecoder("utf-8",{fatal:true}).decode(document);}
+  try{xml=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(document);}
   catch{invalid("DOCX 正文编码无法读取，请用 Word 另存为 DOCX。");}
   parser.write(xml).close();
   if(!result.cells.some(cell=>cell.text.trim()))invalid("未找到可解析的正文，请用人工处理入口。");
@@ -130,6 +143,12 @@ function fieldType(text:string){
   if(/习惯|措施|干预|学习过程要求|课堂要求/.test(text))return "habits";
   if(/备注/.test(text))return "notes";
 }
+export function studyPlanWordSlots(input:Buffer){
+ const document=documentPart(input);
+ const raw=readDocument(document,true);
+ return {xml:document.toString("utf8"),cells:raw.cells,slots:raw.slots};
+}
+
 export function parseStudyPlan(input:Buffer): {fields:PlanDraft;cells:PlanSourceCell[];warnings:string[]} {
   const raw=readDocument(documentPart(input)), fields=emptyPlan();
   const warnings=raw.notes;

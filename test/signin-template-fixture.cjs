@@ -6,10 +6,12 @@ async function fakeSigninTemplate(kind) {
   for (let index = 0; index < (kind === "weekday" ? 1 : 4); index++) {
     const width = kind === "weekday" || index % 2 ? 7 : 6;
     const last = String.fromCharCode(64 + width);
-    const sheet = book.addWorksheet("Synthetic " + index, {pageSetup: {paperSize: 9, orientation: "portrait"}});
+    const titles={weekday:["Sheet2"],saturday:["周六8-10","周六10-12","2-4","4-6"],sunday:["8-10","2-4","10-12","4-6"]};
+    const ends={weekday:[30],saturday:[33,33,34,32],sunday:[32,31,32,33]};
+    const sheet = book.addWorksheet(titles[kind][index], {pageSetup: {paperSize: 9, orientation: "portrait"}});
     for (const merge of ["A1:" + last + "1", "A2:" + last + "2", "A3:A4", "B3:B4", "C3:" + last + "3"]) sheet.mergeCells(merge);
     for (let column = 1; column <= width; column++) sheet.getColumn(column).width = column <= 2 ? 24 : 12;
-    for (let row = 5; row <= 30; row++) {
+    for (let row = 5; row <= ends[kind][index]; row++) {
       sheet.getRow(row).height = 17;
       if(row===5){sheet.getCell(row,1).value="合成旧名单";sheet.getCell(row,2).value="01000000000";}
       for (let column = 1; column <= width; column++) {
@@ -28,6 +30,7 @@ async function fakeSigninTemplate(kind) {
     sheet.pageSetup.printTitlesRow="1:4";
     sheet.pageSetup.margins={left:0.3,right:0.5,top:0.7,bottom:0.6,header:0.15,footer:0.2};
     sheet.getRow(18).addPageBreak();
+    sheet.getCell("A"+(ends[kind][index]+1)).value="合成底部保留说明";
     sheet.getCell("A1").font = {name: "Microsoft YaHei", bold: true, size: 14};
     sheet.getCell("A1").alignment = {horizontal: "center"};
     sheet.headerFooter.oddHeader = "合成原固定页眉";

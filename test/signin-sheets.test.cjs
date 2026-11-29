@@ -197,6 +197,6 @@ test("fixed weekend sheet order uses its header time and refuses ambiguous or ov
   assert.deepEqual(check.worksheets.map(sheet=>sheet.getCell("A5").value),["合成甲","合成丙","合成乙","合成丁"]);
   await assert.rejects(signinWorkbook(input,preview,""),/负责老师/);
   await assert.rejects(signinWorkbook(input,{...preview,input:{...preview.input,slots:slots.slice(1)}},"合成负责"),/时段与原模板不一致/);
-  groups[0].members=Array.from({length:27},()=>make(0));
-  await assert.rejects(signinWorkbook(input,preview,"合成负责"),/26 个名单位置/);
+  groups[0].members=Array.from({length:29},()=>make(0));
+  await assert.rejects(signinWorkbook(input,preview,"合成负责"),/28 个名单位置/);
 });

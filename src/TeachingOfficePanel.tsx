@@ -16,6 +16,7 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
  const [kind,setKind]=useState<OfficeKind>("progress"),[month,setMonth]=useState(shanghaiParts(Date.now()).date.slice(0,7));
  const [scope,setScope]=useState("active"),[ids,setIds]=useState<string[]>([]),[source,setSource]=useState<OfficeSource>("prefer-confirmed");
  const [preview,setPreview]=useState<OfficePreview>(),[edits,setEdits]=useState<Record<string,OfficeEdit>>({});
+ const [planChoices,setPlanChoices]=useState<NonNullable<import("./teaching-office-model").OfficeInput["plans"]>>({});
  const [revisions,setRevisions]=useState<Record<string,number>>({});
  const [versions,setVersions]=useState<Record<string,string>>({});
  const [outcomes,setOutcomes]=useState<OfficeGenerated[]>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
@@ -61,7 +62,7 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
   try{
    if(kind==="parent"&&!month){setNotice("请选择自然月。");return;}
    const selectedRange=kind==="parent"?{from:month+"-01",to:shiftDate(shiftDate(month+"-01",32).slice(0,7)+"-01",-1)}:range;
-   const r=await api.prepareOffice({kind,range:selectedRange,source,studentIds:scope==="active"?null:ids,revisions});
+   const r=await api.prepareOffice({kind,range:selectedRange,source,studentIds:scope==="active"?null:ids,revisions,plans:planChoices});
    if(!r.ok){setNotice(r.message);return;}
    if(!r.value)return;
    setPreview(r.value);setEdits({});setVersions({});setOutcomes(undefined);setActive(r.value.items[0]?.id);setMetric(old=>({...old,factId:"",value:"",source:""}));
@@ -131,8 +132,8 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
     {kind!=="plan"&&<label>学习事实来源<select value={source} onChange={e=>setSource(e.target.value as OfficeSource)}><option value="prefer-confirmed">优先已确认复盘</option><option value="confirmed">仅使用已确认复盘</option><option value="live">实时事实</option></select></label>}
    </fieldset>
    {kind==="parent"&&<p className="muted">XLS 原件通过本机 Microsoft Excel 原样填写和保存。需要本机可用的 Excel。</p>}
-   {kind==="plan"&&<p role="status">暂无已核验的机构 Word 定点填写模板。可在学习规划中查看并导出原件。</p>}
-   <button className="primary" type="submit" disabled={busy||kind==="plan"}>选择本机模板并预览</button>
+   {kind==="plan"&&<p role="status">仅使用所选计划已绑定的机构原件。新文档单独保存。</p>}
+   <button className="primary" type="submit" disabled={busy}>{kind==="plan"?"查看并应用选定版本":"选择本机模板并预览"}</button>
   </form>
   {preview&&<section className="panel">
    <header className="schedule-form-heading"><h2>逐份核对</h2><span>{preview.items.length} 份可生成 · {preview.skipped.length} 份待补</span></header>
@@ -148,6 +149,13 @@ export function TeachingOfficePanel({api,students}:{api:WorkspaceApi;students:St
     {confirmed?.archiveId&&<div className="notice pending"><p>{generated?(confirmed.path?"已确认归档并输出。":"已确认归档，外部输出待重试。"):"正在编辑新版本，先前归档保留。"}</p>
      {generated&&preview.kind!=="plan"&&<button type="button" className="secondary" disabled={busy} onClick={()=>setVersions(v=>({...v,[unit(item.id)]:confirmed.archiveId!}))}>修改并创建新版本</button>}
     </div>}
+    {preview.kind==="plan"&&<label>原件及执行版本<select value={planChoices[item.id]?planChoices[item.id].planId+"/"+planChoices[item.id].revision:""} onChange={e=>{
+      const [planId,revision]=e.target.value.split("/");
+      const next={...planChoices};
+      if(planId)next[item.id]={planId,revision:Number(revision)};else delete next[item.id];
+      setPlanChoices(next);
+    }}><option value="">请选择</option>{item.planChoices?.map(row=><option key={row.planId+"/"+row.revision} value={row.planId+"/"+row.revision}>{row.title} · 第 {row.revision} 版</option>)}</select></label>}
+    {preview.kind==="plan"&&<p>{item.selectedPlan?"当前预览已选第 "+item.selectedPlan.revision+" 版。":"选择后点击「查看并应用选定版本」。"}</p>}
     {item.outdated&&<p className="notice pending">这份已确认复盘与实时事实有差异。请核对后选择来源。</p>}
     {item.confirmedRevisions.length>1&&<label>下次预览使用的确认版本<select disabled={busy} value={revisions[item.id]??item.reviewRevision??""} onChange={e=>{const next={...revisions};if(e.target.value)next[item.id]=Number(e.target.value);else delete next[item.id];setRevisions(next);}}>
      <option value="">最新确认版</option>{item.confirmedRevisions.map(r=><option key={r} value={r}>第 {r} 版</option>)}</select></label>}
