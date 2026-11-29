@@ -237,7 +237,9 @@ export class OfficeArchive {
   if(manifest.length>maxJson)fail("文档备份清单过大。");
   await write(join(out,manifestName),manifest);
   await inspectBackup(out,manifest);
-  await installFile(join(out,completeName),marker(manifest));
+  const completePath=join(out,completeName),completion=marker(manifest);
+  await write(completePath,completion);
+  if(!(await read(completePath,128)).equals(completion))fail("文档备份完成标记读取不一致。");
   return {path:out,files:files.length,sha256:officeDigest(manifest),excludedPending:listing.unfinished};
  }
  async restore(parent:string,students:ReadonlySet<string>){
