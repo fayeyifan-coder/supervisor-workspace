@@ -33,7 +33,7 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  await main('globalThis.breakOfficeOutput=true;true');await pick(dest);
  await click('确认批量生成','.teaching-office button');
  await wait(()=>ui('document.querySelector(".teaching-office").innerText.includes("已确认归档，外部输出待重试")'));
- assert(await ui('document.querySelector("[data-office-evaluation]").disabled'));
+ assert(await ui('document.querySelector("[data-office-evaluation]").matches(":disabled")'));
  await profileShot('office-locked-output-pending.png');
  let archive=ok(await api('officeHistory'));
  assert.equal(archive.entries.length,2);
@@ -44,7 +44,7 @@ module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,ou
  await wait(()=>ui('document.querySelector(".teaching-office").innerText.includes("已确认归档并输出")'));
  assert.equal(ok(await api('officeHistory')).entries.length,2);
  await click('修改并创建新版本','.teaching-office button');
- assert(!await ui('document.querySelector("[data-office-evaluation]").disabled'));
+ assert(!await ui('document.querySelector("[data-office-evaluation]").matches(":disabled")'));
  await evaluate('合成新评价');
  await click('确认生成新版本','.teaching-office button');
  await wait(()=>ui('document.querySelector(".teaching-office").innerText.includes("已确认归档并输出")'));
