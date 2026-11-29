@@ -86,10 +86,11 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
     if(busy||!commands.length)return;
     setBusy(true);
     setRetry([]);
+    let offset=0;
     try{
       let done=0,issues:string[]=[];
       const unresolved:GroupCommand[]=[];
-      for(let offset=0;offset<commands.length;offset+=100){
+      for(;offset<commands.length;offset+=100){
         const chunk=commands.slice(offset,offset+100),r=await api.changeGroupedAttendance(chunk);
         if(!r.ok){issues.push(r.message);unresolved.push(...commands.slice(offset));break;}
         for(const [i,item] of r.value.entries()){
@@ -104,7 +105,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
       setRetry(unresolved);
       setNotice(issues.length?"已保存 "+done+" 项，"+(commands.length-done)+" 项待处理。"+[...new Set(issues)].join(" "):"已保存 "+done+" 项。");
       if(done===commands.length)after?.();
-    }catch{setRetry(commands);setNotice("保存结果待核对。可用原请求重试。");}
+    }catch{setRetry(commands.slice(offset));setNotice("保存结果待核对。可用原请求重试。");}
     finally{setBusy(false);setReload(n=>n+1);onSaved();}
   }
   function command(v:GroupVisit,fields:Partial<Pick<Extract<GroupCommand,{kind:"visit"}>,"status"|"studySeconds"|"note"|"checkInAt"|"checkOutAt">>):GroupCommand{
