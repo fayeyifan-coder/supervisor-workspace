@@ -119,12 +119,15 @@ export async function teamWorkbook(layout:OfficeLayout,items:OfficeItem[],edits:
  let next=0;
  const filled=sections.map(({sheet,slots})=>{
   const values=new Map<string,string>();
+  const learningColumn=[2,3,4].some(row=>{
+   const title=sheet.findRow(row)?.findCell(4)?.master.value;
+   return typeof title==="string"&&/实际学习|学习时长/.test(title);
+  });
   for(const row of slots){
    const index=next++,item=items[index],manual=item&&edits.get(item.id);
    const put=(col:string,text:string)=>putTemplateText(sheet,values,col+row,text);
    put("A",item?String(index+1):"");
    put("B",item?.alias??"");put("C",item?.grade??"");
-   const learningColumn=/实际学习|学习时长/.test(sheet.getCell("D2").text+sheet.getCell("D3").text);
    put("D",learningColumn&&item?.attendance?.days!==undefined
      ?(item.attendance.studySeconds==null?"":studyHours(item.attendance.studySeconds))
      :item?.attendance?.minutes!=null?item.attendance.minutes+" 分钟":"");

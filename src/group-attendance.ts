@@ -18,7 +18,7 @@ export interface GroupConflict {
   startAt:number; endAt:number|null; studySeconds:number|null; choice?:"same"|"different";
 }
 export interface GroupFacts {
-  visits:{id:string;studentId:string;date:string;slot:GroupSlot;checkIn:number|null;checkOut:number|null;studySeconds:number|null;revision:number}[];
+  visits:{id:string;studentId:string;date:string;slot:GroupSlot;source:"precise"|"group";checkIn:number|null;checkOut:number|null;studySeconds:number|null;revision:number}[];
   conflicts:GroupConflict[];
   students:number;days:number;count:number;known:number;missing:number;studySeconds:number|null;leave:number;absent:number;
 }
@@ -114,12 +114,12 @@ export function confirmedGroupFacts(db:DatabaseSync,from:string,to:string,studen
   const visits:GroupFacts["visits"]=e.filter(p=>!pending.has(p.id)).map(p=>{
     const group=g.find(v=>v.id===byPrecise.get(p.id));
     const on=shanghaiParts(p.checkIn!).date;
-    return {id:p.id,studentId:p.studentId,date:on,slot:group?.slot??"day",checkIn:p.checkIn,checkOut:p.checkOut,
+    return {id:p.id,studentId:p.studentId,date:on,slot:group?.slot??"day",source:group?"group":"precise",checkIn:p.checkIn,checkOut:p.checkOut,
       studySeconds:group?.studySeconds??null,revision:p.revision};
   });
   for(const v of g){
     if(v.status==="attended"&&!pending.has(v.id)&&!pairedGroup.has(v.id)){
-      visits.push({id:v.id,studentId:v.studentId,date:v.date,slot:v.slot,checkIn:v.checkInAt,checkOut:v.checkOutAt,
+      visits.push({id:v.id,studentId:v.studentId,date:v.date,slot:v.slot,source:"group",checkIn:v.checkInAt,checkOut:v.checkOutAt,
         studySeconds:v.studySeconds,revision:v.revision});
     }
   }

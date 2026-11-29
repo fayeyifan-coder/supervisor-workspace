@@ -257,7 +257,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
         {facts.conflicts.map(v=><li key={v.preciseId+v.visitId}>{v.date} · {names.get(v.studentId)} · {slots[v.slot]} · 分组时长 {studyHours(v.studySeconds)}
           {" "}<button type="button" className="secondary" onClick={()=>{chooseDate(v.date);setSlot(v.slot);setMode("register");}}>去核对</button></li>)}</ul></section>}
       <div className="group-table"><table><thead><tr><th>日期</th><th>学生</th><th>分组</th><th>实际学习时长</th></tr></thead>
-        <tbody>{facts.visits.length?facts.visits.map(v=><tr key={v.id}><td>{v.date}</td><td>{names.get(v.studentId)}</td><td>{slots[v.slot]}</td><td>{v.studySeconds===null?"待补录":studyHours(v.studySeconds)}</td></tr>)
+        <tbody>{facts.visits.length?facts.visits.map(v=><tr key={v.id}><td>{v.date}</td><td>{names.get(v.studentId)}</td><td>{v.source==="precise"?"精确签到":slots[v.slot]}</td><td>{v.studySeconds===null?"待补录":studyHours(v.studySeconds)}</td></tr>)
           :<tr><td colSpan={4}>所选范围暂无已确认到课。</td></tr>}</tbody></table></div></>:<p className="muted">选择日期范围后查看统计。</p>}
     </section>}
   </section>;

@@ -77,7 +77,7 @@ test("Batch 7B roster, frozen weeks, unknown hours, weekend counts, print and ba
 });
 test("Batch 7B checks plan and actual overlap separately, tracks corrections and preserves exact attendance",t=>{
  let now=shanghaiMinute(week,"09:00");t.mock.method(Date,"now",()=>now);
- const {ops,group,students}=fixture(t), studentId=students[0].id;
+ const f=fixture(t),{ops,group,students}=f, studentId=students[0].id;
  const precise=ops.saveAttendancePlan({id:randomUUID(),studentId,requestId:randomUUID(),expectedRevision:0,
    startAt:shanghaiMinute(sat,"09:00"),endAt:shanghaiMinute(sat,"11:00")});
  const slot=group.apply(command("visit",{studentId,date:sat,slot:"am",expectedRevision:0,add:true})).visit;
@@ -97,6 +97,7 @@ test("Batch 7B checks plan and actual overlap separately, tracks corrections and
  assert.deepEqual(group.apply(change),group.apply(change));
  assert.equal(group.stats(sat,sat).studySeconds,5400);
  assert.deepEqual(ops.attendancePlan(precise.id),exact);
+ assert.equal(validateProtection(f.backup()).summary.m1Version,17);
 });
 test("Batch 7B resumes a partially committed batch and blocks a damaged journal",t=>{
  let now=shanghaiMinute(week,"09:00");t.mock.method(Date,"now",()=>now);
