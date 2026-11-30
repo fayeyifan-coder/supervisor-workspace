@@ -4,6 +4,7 @@ import type { Student } from "./contracts";
 import { fixedGroups, groupDate, validGroupSlot, type FixedGroup } from "./attendance-group-schema";
 import { mondayOf, shanghaiMinute, shanghaiParts, shiftDate, weekday } from "./schedule-calendar";
 import { WorkspaceFault } from "./workspace-fault";
+import type { GroupReceiptStatus } from "./group-attendance-journal";
 
 export type GroupSlot = "day" | "am" | "pm";
 export type GroupStatus = "pending" | "attended" | "leave" | "absent";
@@ -15,6 +16,7 @@ export interface GroupVisit {
 }
 export interface GroupConflict {
   studentId:string; date:string; phase:"plan"|"actual"; preciseId:string; visitId:string; slot:GroupSlot;
+  preciseRevision:number; visitRevision:number;
   startAt:number; endAt:number|null; studySeconds:number|null; choice?:"same"|"different";
 }
 export interface GroupFacts {
@@ -25,6 +27,7 @@ export interface GroupFacts {
 export interface GroupView {
   week:string; enabled:boolean; templateRevision:number; templateWeek:string; roster:GroupRoster;
   visits:GroupVisit[]; conflicts:GroupConflict[];
+  restoreTargets:Record<string,{id:string;revision:number;date:string;slot:GroupSlot}|null>;
 }
 type RequestBase={requestId:string};
 export type GroupCommand = RequestBase & (
@@ -33,7 +36,9 @@ export type GroupCommand = RequestBase & (
   {kind:"visit";studentId:string;date:string;slot:GroupSlot;expectedRevision:number;status?:GroupStatus;
     studySeconds?:number|null;checkInAt?:number|null;checkOutAt?:number|null;note?:string;add?:boolean} |
   {kind:"transfer";visitId:string;expectedRevision:number;date:string;slot:GroupSlot;note?:string;correctActual?:boolean} |
-  {kind:"reconcile";studentId:string;date:string;phase:"plan"|"actual";preciseId:string;visitId:string;choice:"same"|"different"}
+  {kind:"reconcile";studentId:string;date:string;phase:"plan"|"actual";preciseId:string;visitId:string;
+    expectedPreciseRevision:number;expectedVisitRevision:number;choice:"same"|"different"} |
+  {kind:"reopen";visitId:string;expectedRevision:number;undoTarget?:{id:string;revision:number}}
 );
 export type GroupResult={revision?:number;visit?:GroupVisit;target?:GroupVisit;count?:number};
 export const blankRoster=():GroupRoster=>Object.fromEntries(fixedGroups.map(key=>[key,[]])) as unknown as GroupRoster;
@@ -95,7 +100,8 @@ function matchConflicts(db:DatabaseSync,groups:GroupVisit[],exact:Exact[],phase:
          !relevantSlot(start,end,on,g.slot))continue;
       const d=decisions.get(p.id+"/"+g.id);
       const choice=d&&d.preciseRevision===p.revision&&d.visitRevision===g.revision?d.choice:undefined;
-      result.push({studentId:g.studentId,date:on,phase,preciseId:p.id,visitId:g.id,slot:g.slot,startAt:start,endAt:end,studySeconds:g.studySeconds,choice});
+      result.push({studentId:g.studentId,date:on,phase,preciseId:p.id,visitId:g.id,preciseRevision:p.revision,
+        visitRevision:g.revision,slot:g.slot,startAt:start,endAt:end,studySeconds:g.studySeconds,choice});
     }
   }
   return result;
@@ -129,15 +135,6 @@ export function confirmedGroupFacts(db:DatabaseSync,from:string,to:string,studen
     studySeconds:known.length?known.reduce((n,v)=>n+v.studySeconds!,0):null,
     leave:g.filter(v=>v.status==="leave").length,absent:g.filter(v=>v.status==="absent").length};
 }
-function groupedPrintRoster(db:DatabaseSync,dates:string[]){
-  const from=dates[0],to=dates.at(-1)!;
-  const groups=listGroupVisits(db,from,to);
-  const exact=exactPlans(db,from,to,"plan");
-  const matches=matchConflicts(db,groups,exact,"plan",from,to);
-  const suppressed=new Set(matches.filter(row=>row.choice==="same").map(row=>row.preciseId));
-  return {visits:groups.filter(v=>dates.includes(v.date)&&v.planState==="expected"&&v.status!=="leave"),suppressed};
-}
-
 export class GroupAttendance {
   constructor(private readonly db:DatabaseSync,private readonly students:()=>Student[],
     private readonly transact:<T>(operation:()=>T)=>T) {}
@@ -148,7 +145,15 @@ export class GroupAttendance {
     const conflicts=(["plan","actual"] as const).flatMap(phase=>
       matchConflicts(this.db,groups,exactPlans(this.db,monday,shiftDate(monday,6),phase),phase,monday,shiftDate(monday,6)));
     const enabled=Boolean(this.db.prepare("SELECT 1 FROM attendance_group_weeks WHERE week_start=?").get(monday));
-    return {week:monday,enabled,templateRevision:template.revision,templateWeek:template.effectiveWeek,roster:template.roster,visits:groups,conflicts};
+    const restoreTargets:GroupView["restoreTargets"]={};
+    for(const source of groups.filter(v=>v.planState==="withdrawn")){
+      const event=this.db.prepare("SELECT event FROM attendance_group_visit_versions WHERE visit_id=? AND revision=?").get(source.id,source.revision);
+      if(event?.event!=="transferred")continue;
+      const target=this.restoreTarget(source);
+      restoreTargets[source.id]=target?{id:target.id,revision:target.revision,date:target.date,slot:target.slot}:null;
+    }
+    return {week:monday,enabled,templateRevision:template.revision,templateWeek:template.effectiveWeek,roster:template.roster,
+      visits:groups,conflicts,restoreTargets};
   }
 
   stats(from:unknown,to:unknown,studentId?:unknown):GroupFacts {
@@ -158,7 +163,8 @@ export class GroupAttendance {
   }
 
   printRoster(dates:string[]){
-    const result=groupedPrintRoster(this.db,dates);
+    const visits=listGroupVisits(this.db,dates[0],dates.at(-1)!)
+      .filter(v=>dates.includes(v.date)&&v.planState==="expected"&&v.status!=="leave");
     const enabled=this.db.prepare("SELECT 1 FROM attendance_group_weeks WHERE week_start=?");
     const active=new Set(this.students().filter(s=>(s.lifecycleStatus??"active")==="active").map(s=>s.id));
     for(const on of dates){
@@ -168,11 +174,20 @@ export class GroupAttendance {
       for(const slot of (weekday(on)===0||weekday(on)===6?["am","pm"]:["day"]) as GroupSlot[]){
         const key=dayGroup(on,slot);
         for(const student of (key?template.roster[key]:[]).filter(s=>active.has(s))){
-          result.visits.push(this.initial(student,on,slot,"template","expected"));
+          visits.push(this.initial(student,on,slot,"template","expected"));
         }
       }
     }
-    return result;
+    return visits;
+  }
+
+  receiptStatus(command:unknown):GroupReceiptStatus {
+    if(this.db.isTransaction)return "unknown";
+    try{
+      const change=record(command);
+      const row=this.db.prepare("SELECT payload_sha256 FROM attendance_group_requests WHERE request_id=?").get(id(change.requestId));
+      return !row?"uncommitted":row.payload_sha256===hash(change)?"committed":"unknown";
+    }catch{return "unknown";}
   }
 
   apply(raw:unknown):GroupResult {
@@ -190,6 +205,7 @@ export class GroupAttendance {
         case "enable":result={count:this.enable(week(change.week),request,now)};break;
         case "visit":result={visit:this.saveVisit(change,request,now)};break;
         case "transfer":result=this.transfer(change,request,now);break;
+        case "reopen":result=this.reopen(change,request,now);break;
         case "reconcile":result=this.reconcile(change,request,now);break;
         default:return invalid("不支持该日期到课操作。");
       }
@@ -326,6 +342,8 @@ export class GroupAttendance {
     const target=matchConflicts(this.db,group,exact,phase,on,on)
       .find(c=>c.studentId===student.id&&c.preciseId===preciseId&&c.visitId===visitId);
     if(!target) return conflict("候选已变化，请重新核对。");
+    if(target.preciseRevision!==input.expectedPreciseRevision||target.visitRevision!==input.expectedVisitRevision)
+      return conflict("查看后的精确或分组记录已变化，请重新读取后再核对。");
     const p=exact.find(x=>x.id===preciseId)!,g=group.find(x=>x.id===visitId)!;
     const prior=this.db.prepare("SELECT revision,decision_json FROM attendance_reconciliation_versions WHERE student_id=? AND scope_on=? AND phase=? ORDER BY revision DESC LIMIT 1")
       .get(student.id,on,phase);
@@ -339,6 +357,34 @@ export class GroupAttendance {
     this.db.prepare("INSERT INTO attendance_reconciliation_versions VALUES(?,?,?,?,?,?,?,?)")
       .run(student.id,on,phase,nextRevision,request,JSON.stringify(next.map(x=>[x.preciseId,x.visitId])),JSON.stringify({pairs:next}),now);
     return {revision:nextRevision};
+  }
+
+  private restoreTarget(source:GroupVisit):GroupVisit|undefined{
+    const prior=this.db.prepare("SELECT event,related_visit_id FROM attendance_group_visit_versions WHERE visit_id=? AND revision=?")
+      .get(source.id,source.revision);
+    if(prior?.event!=="transferred"||typeof prior.related_visit_id!=="string")return;
+    const target=this.get(prior.related_visit_id);
+    if(!target||target.studentId!==source.studentId||target.planState!=="expected"||target.status!=="pending")return;
+    const linked=this.db.prepare("SELECT 1 FROM attendance_group_visit_versions WHERE visit_id=? AND revision=? AND related_visit_id=? AND event='transferred'")
+      .get(target.id,target.revision,source.id);
+    const before=this.db.prepare("SELECT json_extract(snapshot_json,'$.planState') AS plan FROM attendance_group_visit_versions WHERE visit_id=? AND revision=?")
+      .get(target.id,target.revision-1);
+    return linked&&before?.plan!=="expected"?target:undefined;
+  }
+
+  private reopen(input:Record<string,unknown>,request:string,now:number):GroupResult{
+    const source=this.get(id(input.visitId))??invalid("找不到撤回的安排。");
+    if(source.revision!==revision(input.expectedRevision)||source.planState!=="withdrawn")conflict("撤回安排已变化，请重新读取。");
+    const last=this.db.prepare("SELECT event FROM attendance_group_visit_versions WHERE visit_id=? AND revision=?").get(source.id,source.revision);
+    if(last?.event!=="transferred")invalid("实际归属已更正，请从当前实际到课记录调整。");
+    let target:GroupVisit|undefined;
+    if(input.undoTarget!==undefined){
+      const expected=record(input.undoTarget), candidate=this.restoreTarget(source);
+      if(!candidate||candidate.id!==id(expected.id)||candidate.revision!==revision(expected.revision))
+        return conflict("调课后的安排已变化，请重新核对。");
+      target=this.write({...candidate,planState:"withdrawn"},request,"transferred",source.id,now);
+    }
+    return {visit:this.write({...source,planState:"expected"},request,"manual",target?.id??null,now),...(target?{target}:{})};
   }
 
   private write(visit:GroupVisit,request:string,event:string,related:string|null,now:number):GroupVisit{

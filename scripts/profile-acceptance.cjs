@@ -49,6 +49,16 @@ async function launch() {
   await main('(()=>{const ipc=' + E + '.ipcMain;const handler=ipc._invokeHandlers.get("mvp:save-student-record");globalThis.scoreSubmissions=[];ipc.removeHandler("mvp:save-student-record");ipc.handle("mvp:save-student-record",async(e,input)=>{scoreSubmissions.push(structuredClone(input));const r=await handler(e,input);if(globalThis.delayScoreSave)await new Promise(resolve=>globalThis.releaseScoreSave=resolve);return r;});return true;})()');
 }
 async function close() { const done = once(child, 'exit'); await main('setTimeout(()=>'+W+'.close(),100);true'); ws.close(); const [code] = await done; assert.equal(code, 0); child = undefined; }
+async function activateSyntheticRecovery(ready) {
+  assert(ready.startsWith(owner+"\\sw-m2d-restore-")&&ready.endsWith("\\profile\\restore.ready"));
+  const done=once(child,'exit');
+  await main('(()=>{const d='+E+'.dialog;d.showOpenDialog=async()=>({canceled:false,filePaths:['+JSON.stringify(ready)+']});d.showMessageBox=async()=>({response:1});return true;})()');
+  assert.equal(ok(await api('activateRecovery')),true);
+  const [code]=await done;
+  assert.equal(code,0);
+  ws.close();child=undefined;
+  await launch();
+}
 async function click(text, scope = 'button') { await ui('Array.from(document.querySelectorAll('+JSON.stringify(scope)+')).find(x=>x.textContent.trim()==='+JSON.stringify(text)+').click();true'); await delay(120); }
 async function select(selector, value) { await ui('(()=>{const x=document.querySelector('+JSON.stringify(selector)+');x.value='+JSON.stringify(value)+';x.dispatchEvent(new Event("change",{bubbles:true}));return true;})()'); await delay(100); }
 async function fill(name, value) { await ui('(()=>{const x=document.querySelector("#student-section-score [name='+name+']");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(x,'+JSON.stringify(value)+');x.dispatchEvent(new Event("input",{bubbles:true}));return true;})()'); }
@@ -70,7 +80,8 @@ async function profileShot(name) { await main(W+'.setSize(1100,1000);true');awai
 (async()=>{
  await launch();
  if (mode === 'batch7b') {
-  evidence.groupAttendance=await require('./group-attendance-acceptance.cjs')({main,ui,api,ok,wait,click,profileShot,E,output,reopen:async()=>{await close();await launch();}});
+  evidence.groupAttendance=await require('./group-attendance-acceptance.cjs')({main,ui,api,ok,wait,click,profileShot,E,output,
+   activateSyntheticRecovery,reopen:async()=>{await close();await launch();}});
   await close();evidence.completed=true;fs.writeFileSync(join(output,'acceptance.json'),JSON.stringify(evidence,null,2));return;
  }
  if (mode === 'batch6-monthly-signin') {

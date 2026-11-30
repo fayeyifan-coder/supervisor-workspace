@@ -381,7 +381,22 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     invokeSchedule(event, store => store.groupedAttendance().view(week)));
   handle(channels.groupedAttendanceStats, (event, from:unknown,to:unknown,studentId?:unknown) =>
     invokeSchedule(event, store => store.groupedAttendance().stats(from,to,studentId)));
-  handle(channels.groupedAttendancePending,event=>invokeSchedule(event,()=>groupJournal.state()));
+  handle(channels.groupedAttendancePending,event=>invokeSchedule(event,store=>{
+    const pending=groupJournal.state();
+    if(pending.kind!=="pending")return pending;
+    const group=store.groupedAttendance();
+    return {...pending,receipts:pending.commands.map(command=>group.receiptStatus(command))};
+  }));
+  handle(channels.recoverGroupedAttendance,(event,action:unknown)=>protect(event,async()=>{
+    if(!operations?.groupingEnabled)throw new WorkspaceFault("invalid","当前档案不支持日期到课。");
+    if(action==="archive-unpublished")groupJournal.recoverUnpublished();
+    else if(action==="verify-original"){
+      const choice=await dialog.showOpenDialog(window,{title:"核验本机原始日期到课请求",properties:["openFile"],filters:[{name:"原始请求",extensions:["json"]}]});
+      if(!isTrusted(event,window))throw new WorkspaceFault("conflict","工作窗口已变化，请重试。");
+      if(!choice.canceled)groupJournal.recoverOriginal(choice.filePaths[0]);
+    }else throw new WorkspaceFault("invalid","请选择受控恢复操作。");
+    return null;
+  }));
   handleWrite(channels.changeGroupedAttendance, (event, commands:unknown) => invokeSchedule(event,store=>{
     if (operationsPending.state().kind !== "empty") throw new WorkspaceFault("recovery", "请先核对原教务请求。");
     if(!Array.isArray(commands)||!commands.length||commands.length>100)
@@ -389,15 +404,17 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     const grouped=store.groupedAttendance();
     groupJournal.begin(commands);
     const results: Result<import("./group-attendance").GroupResult>[]=[];
-    for(const command of commands){
+    const rejected=new Set<number>();
+    for(const [index,command] of commands.entries()){
       try { results.push({ok:true,value:grouped.apply(command)}); }
       catch(error) {
         const result=failure(error);
         results.push(result);
-        if(result.code==="unknown"||result.code==="recovery"||result.code==="busy")throw error;
+        if(result.code!=="invalid"&&result.code!=="conflict")throw error;
+        rejected.add(index);
       }
     }
-    groupJournal.finish();
+    groupJournal.finish(command=>grouped.receiptStatus(command),rejected);
     return results;
   }));
   handle(channels.schedulePlan, (event, raw: unknown) =>

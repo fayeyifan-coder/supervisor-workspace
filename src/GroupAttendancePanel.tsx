@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useState} from "react";
 import type {Student,WorkspaceApi} from "./contracts";
 import type {GroupCommand,GroupFacts,GroupRoster,GroupSlot,GroupStatus,GroupView,GroupVisit} from "./group-attendance";
+import type {GroupPending} from "./group-attendance-journal";
 import {mondayOf,shanghaiMinute,shanghaiParts,shiftDate,studyHours,weekday} from "./schedule-calendar";
 import "./group-attendance.css";
 
@@ -27,6 +28,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
   const [reload,setReload]=useState(0),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [selected,setSelected]=useState<string[]>([]),[batchHours,setBatchHours]=useState("");
   const [retry,setRetry]=useState<GroupCommand[]>([]);
+  const [journal,setJournal]=useState<GroupPending>({kind:"empty"});
   const [target,setTarget]=useState("");
   const [transferDate,setTransferDate]=useState(""),[transferSlot,setTransferSlot]=useState<GroupSlot>("day");
   const [group,setGroup]=useState<keyof GroupRoster>("tue"),[editRoster,setEditRoster]=useState<GroupRoster>();
@@ -57,11 +59,11 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
     let current=true;
     void api.groupedAttendancePending().then(r=>{
       if(!current||!r.ok)return;
-      if(r.value.kind==="pending"){setRetry(r.value.commands);setNotice("发现上次未核对的保存。可按原请求继续核对。");}
-      if(r.value.kind==="damaged")setNotice("待核对记录不完整。请保留档案并核对已保存的到课和备份。");
+      setJournal(r.value);
+      if(r.value.kind==="pending")setRetry(r.value.commands);
     }).catch(()=>{});
     return()=>{current=false;};
-  },[api,visible]);
+  },[api,visible,reload]);
   const monthStart=date.slice(0,7)+"-01";
   const monthEnd=shiftDate(shiftDate(monthStart,32).slice(0,7)+"-01",-1);
   const first=range==="day"?date:range==="month"?monthStart:range==="custom"?from:monday;
@@ -81,6 +83,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
   const chosen=rows.filter(v=>selected.includes(v.id));
   const visitForEdit=rows.find(v=>v.id===target);
   const conflicts=weekData?.conflicts.filter(v=>v.date===date&&v.slot===slot)??[];
+  const withdrawn=weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.id in weekData.restoreTargets)??[];
   function select(key:string,value:boolean){setSelected(old=>value?[...new Set([...old,key])]:old.filter(x=>x!==key));}
   async function submit(commands:GroupCommand[],after?:()=>void){
     if(busy||!commands.length)return;
@@ -140,6 +143,14 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
   function openStats(id?:string){
     setFilter(id??"");setMode("stats");setNotice("");
   }
+  async function recoverJournal(action:"archive-unpublished"|"verify-original"){
+    setBusy(true);
+    try{
+      const r=await api.recoverGroupedAttendance(action);
+      setNotice(r.ok?"已完成本机核验，请查看请求状态。":r.message);
+    }catch{setNotice("恢复操作尚未完成，原证据保留。");}
+    finally{setBusy(false);setReload(n=>n+1);}
+  }
   return <section className="schedule-page group-attendance" aria-label="日期到课"
       data-profile-switch-draft={busy||retry.length||mode==="roster"&&JSON.stringify(editRoster)!==JSON.stringify(weekData?.roster)?"":undefined}>
     <header className="group-attendance-head">
@@ -162,6 +173,13 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
       </div>}
     </div>
     {notice&&<p className="notice" role="status">{notice}</p>}
+    {journal.kind==="pending"&&journal.receipts&&<p className="notice pending" role="status">
+      已提交 {journal.receipts.filter(s=>s==="committed").length} 项 · 未提交 {journal.receipts.filter(s=>s==="uncommitted").length} 项 · 无法确认 {journal.receipts.filter(s=>s==="unknown").length} 项
+    </p>}
+    {journal.kind==="unpublished"&&<p className="notice pending">发现未发布的请求草稿。
+      <button type="button" className="secondary" disabled={busy} onClick={()=>void recoverJournal("archive-unpublished")}>保全未发布草稿</button></p>}
+    {journal.kind==="damaged"&&<p className="notice pending">原请求不完整，保存结果无法确认。现有档案保留。
+      {journal.canVerifyOriginal&&<button type="button" className="secondary" disabled={busy} onClick={()=>void recoverJournal("verify-original")}>核验原请求文件</button>}</p>}
     {retry.length>0&&<div className="schedule-buttons"><button type="button" className="secondary" disabled={busy} onClick={()=>void submit(retry)}>重试待核对请求</button></div>}
     {mode==="roster"&&editRoster&&weekData&&<section className="group-work" aria-label="固定名单">
       <div className="schedule-buttons">{groups.map(key=><button key={key} type="button" className="secondary" disabled={busy} aria-pressed={group===key} onClick={()=>setGroup(key)}>{groupNames[key]} · {editRoster[key].length}</button>)}</div>
@@ -213,6 +231,21 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
           }}>详情与调课</button></td>
         </tr>):<tr><td colSpan={5}>{weekday(date)===1?"周一默认休息。":"本组暂无安排。"}</td></tr>}</tbody>
       </table></div>
+      {withdrawn.length>0&&<details className="group-details"><summary>已撤回安排（{withdrawn.length}）</summary>
+        {withdrawn.map(v=>{
+          const moved=weekData.restoreTargets[v.id];
+          return <div key={v.id} className="group-actions"><strong>{names.get(v.studentId)??"学生待核对"}</strong>
+            <button type="button" className="secondary" disabled={busy} onClick={()=>{
+              if(window.confirm("重新启用原安排，保留其他安排。确定保存？"))
+                void submit([{kind:"reopen",requestId:requestId(),visitId:v.id,expectedRevision:v.revision}]);
+            }}>重新启用原安排</button>
+            {moved&&<button type="button" className="secondary" disabled={busy} onClick={()=>{
+              if(window.confirm("恢复原安排，并撤回 "+moved.date+" "+slots[moved.slot]+" 的调课安排。确定保存？"))
+                void submit([{kind:"reopen",requestId:requestId(),visitId:v.id,expectedRevision:v.revision,undoTarget:{id:moved.id,revision:moved.revision}}]);
+            }}>撤销本次调课</button>}
+          </div>;
+        })}
+      </details>}
       {visitForEdit&&<div className="group-details">
         <GroupVisitEditor key={visitForEdit.id+"/"+visitForEdit.revision} visit={visitForEdit} busy={busy}
           save={fields=>void submit([command(visitForEdit,fields)])}/>
@@ -236,7 +269,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
           <span>{item.choice==="same"?"同一次":item.choice==="different"?"不同次":"待核对"}</span>
           {(["same","different"] as const).map(choice=><button key={choice} type="button" className="secondary" disabled={busy} aria-pressed={item.choice===choice}
             onClick={()=>void submit([{kind:"reconcile",requestId:requestId(),studentId:item.studentId,date:item.date,phase:item.phase,
-              preciseId:item.preciseId,visitId:item.visitId,choice}])}>{choice==="same"?"确认同一次":"确认不同次"}</button>)}
+              preciseId:item.preciseId,visitId:item.visitId,expectedPreciseRevision:item.preciseRevision,expectedVisitRevision:item.visitRevision,choice}])}>{choice==="same"?"确认同一次":"确认不同次"}</button>)}
         </div>)}
       </section>}
     </section>}

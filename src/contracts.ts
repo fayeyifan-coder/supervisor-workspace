@@ -68,6 +68,7 @@ export const channels = {
   groupedAttendance: "batch7b:grouped-attendance",
   groupedAttendanceStats: "batch7b:grouped-attendance-stats",
   groupedAttendancePending: "batch7b:grouped-attendance-pending",
+  recoverGroupedAttendance: "batch7b:recover-grouped-attendance",
   changeGroupedAttendance: "batch7b:change-grouped-attendance",
   saveSchedulePlan: "r2b:save-schedule-plan",
   learningDay: "r2b:learning-day",
@@ -248,6 +249,7 @@ export interface WorkspaceApi {
   groupedAttendance(week:string): Promise<Result<import("./group-attendance").GroupView>>;
   groupedAttendanceStats(from:string,to:string,studentId?:string): Promise<Result<import("./group-attendance").GroupFacts>>;
   groupedAttendancePending():Promise<Result<import("./group-attendance-journal").GroupPending>>;
+  recoverGroupedAttendance(action:"archive-unpublished"|"verify-original"):Promise<Result<null>>;
   changeGroupedAttendance(commands:import("./group-attendance").GroupCommand[]):
     Promise<Result<Result<import("./group-attendance").GroupResult>[]>>;
   schedulePlan(id: string): Promise<Result<AttendancePlan | null>>;

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {randomUUID} = require("node:crypto");
-const {mkdtempSync,unlinkSync,realpathSync} = require("node:fs");
+const {mkdtempSync,realpathSync} = require("node:fs");
 const {tmpdir} = require("node:os");
 const {join} = require("node:path");
 const {test} = require("node:test");
@@ -81,7 +81,11 @@ test("Batch 7B checks plan and actual overlap separately, tracks corrections and
  const precise=ops.saveAttendancePlan({id:randomUUID(),studentId,requestId:randomUUID(),expectedRevision:0,
    startAt:shanghaiMinute(sat,"09:00"),endAt:shanghaiMinute(sat,"11:00")});
  const slot=group.apply(command("visit",{studentId,date:sat,slot:"am",expectedRevision:0,add:true})).visit;
- const decide=(phase,choice)=>group.apply(command("reconcile",{studentId,date:sat,phase,choice,preciseId:precise.id,visitId:slot.id}));
+ const decide=(phase,choice)=>{
+  const candidate=group.view(week).conflicts.find(c=>c.phase===phase&&c.preciseId===precise.id&&c.visitId===slot.id);
+  return group.apply(command("reconcile",{studentId,date:sat,phase,choice,preciseId:precise.id,visitId:slot.id,
+    expectedPreciseRevision:candidate.preciseRevision,expectedVisitRevision:candidate.visitRevision}));
+ };
  decide("plan","same");
  assert.equal(group.view(week).conflicts[0].choice,"same");
  now=shanghaiMinute(sat,"14:00");
@@ -98,6 +102,26 @@ test("Batch 7B checks plan and actual overlap separately, tracks corrections and
  assert.equal(group.stats(sat,sat).studySeconds,5400);
  assert.deepEqual(ops.attendancePlan(precise.id),exact);
  assert.equal(validateProtection(f.backup()).summary.m1Version,17);
+});
+test("P2-04 reopening an original does not withdraw independent or revised targets",t=>{
+ t.mock.method(Date,"now",()=>shanghaiMinute(week,"09:00"));
+ const f=fixture(t),studentId=f.students[0].id;
+ const create=(on,slot)=>f.group.apply(command("visit",{studentId,date:on,slot,expectedRevision:0,add:true})).visit;
+ const am=create(sat,"am"), pm=create(sat,"pm");
+ const moved=f.group.apply(command("transfer",{visitId:am.id,expectedRevision:am.revision,date:sat,slot:"pm"}));
+ const route=f.group.view(week).restoreTargets[moved.visit.id];
+ assert.equal(route,null);
+ const request=command("reopen",{visitId:am.id,expectedRevision:moved.visit.revision});
+ assert.throws(()=>f.group.apply({...request,undoTarget:{id:pm.id,revision:moved.target.revision}}),{code:"conflict"});
+ f.group.apply(request);
+ assert.equal(f.group.view(week).visits.find(v=>v.id===pm.id).planState,"expected");
+ const other=create(sun,"am");
+ const changed=f.group.apply(command("transfer",{visitId:other.id,expectedRevision:other.revision,date:sun,slot:"pm"}));
+ const stale=command("reopen",{visitId:other.id,expectedRevision:changed.visit.revision,
+  undoTarget:{id:changed.target.id,revision:changed.target.revision}});
+ f.group.apply(edit(changed.target,{note:"合成后续调整"}));
+ assert.throws(()=>f.group.apply(stale),{code:"conflict"});
+ assert.equal(f.group.view(week).visits.find(v=>v.id===other.id).planState,"withdrawn");
 });
 test("Batch 7B resumes a partially committed batch and blocks a damaged journal",t=>{
  let now=shanghaiMinute(week,"09:00");t.mock.method(Date,"now",()=>now);
@@ -117,12 +141,163 @@ test("Batch 7B resumes a partially committed batch and blocks a damaged journal"
  reopened.begin(pending.commands);
  assert.deepEqual(group.apply(pending.commands[0]),committed);
  group.apply(pending.commands[1]);
- reopened.finish();
+ reopened.finish(command=>group.receiptStatus(command));
  assert.equal(group.stats(tue,tue).studySeconds,14400);
  assert.equal(group.stats(tue,tue).count,2);
  reopened.begin(batch);
- unlinkSync(join(f.dir,"group-attendance-request.json"));
+ require("node:fs").writeFileSync(join(f.dir,"group-attendance-batch-v2.json"),"{");
  assert.deepEqual(reopened.state(),{kind:"damaged"});
  assert.throws(()=>reopened.begin(batch),{code:"recovery"});
+});
+test("P1-01 preserves unpublished work and requires verified receipts or the exact original for damaged logs",t=>{
+ let now=shanghaiMinute(week,"09:00");t.mock.method(Date,"now",()=>now);
+ const f=fixture(t), group=f.group, roster=blankRoster();roster.tue=f.students.map(s=>s.id);
+ group.apply(command("template",{expectedRevision:0,effectiveWeek:week,roster}));
+ group.apply(command("enable",{week}));
+ now=shanghaiMinute(tue,"19:00");
+ const batch=group.view(week).visits.map(v=>edit(v,{status:"attended",studySeconds:7200}));
+ const fs=require("node:fs"),{createHash}=require("node:crypto");
+ const stateDir=(name)=>{ const p=join(f.dir,name);fs.mkdirSync(p);return p; };
+ const payload=JSON.stringify(batch), guard=createHash("sha256").update(payload).digest("hex")+"\n";
+ function interrupted(name,body){
+  const dir=stateDir(name);
+  fs.writeFileSync(join(dir,"group-attendance-request.guard"),guard);
+  if(body!==undefined)fs.writeFileSync(join(dir,"group-attendance-request.json"),body);
+  const journal=new GroupAttendanceJournal(dir);
+  assert.equal(journal.state().kind,"damaged");
+  assert.throws(()=>journal.requireSettled(),{code:"recovery"});
+  return journal;
+ }
+ const before=interrupted("before-body");
+ const corrupt=interrupted("partial-body",payload.slice(0,20));
+ const publishDir=stateDir("unpublished");
+ const stage=join(publishDir,"group-attendance-batch-v2.stage");
+ fs.writeFileSync(stage,"{ partial");
+ const unpublished=new GroupAttendanceJournal(publishDir);
+ assert.equal(unpublished.state().kind,"unpublished");
+ assert.throws(()=>unpublished.requireSettled(),{code:"recovery"});
+ assert.deepEqual(batch.map(x=>group.receiptStatus(x)),["uncommitted","uncommitted"]);
+ unpublished.recoverUnpublished();
+ assert.equal(unpublished.state().kind,"empty");
+ const savedStage=fs.readdirSync(publishDir).find(x=>x.startsWith("group-attendance-evidence-unpublished"));
+ assert.equal(fs.readFileSync(join(publishDir,savedStage),"utf8"),"{ partial");
+ const partial=new GroupAttendanceJournal(stateDir("partial-committed"));
+ partial.begin(batch);
+ group.apply(batch[0]);
+ assert.equal(partial.state().kind,"pending");
+ assert.equal(group.stats(tue,tue).count,1);
+ assert.deepEqual(batch.map(x=>group.receiptStatus(x)),["committed","uncommitted"]);
+ assert.throws(()=>partial.finish(x=>group.receiptStatus(x)),{code:"recovery"});
+ group.apply(batch[1]);
+ assert.equal(partial.state().kind,"pending");
+ assert.equal(group.stats(tue,tue).count,2);
+ assert.deepEqual(batch.map(x=>group.receiptStatus(x)),["committed","committed"]);
+ assert.equal(group.receiptStatus({...batch[0],studySeconds:9000}),"unknown");
+ const after=interrupted("deleted-body");
+ assert.deepEqual(after.state(),before.state(),"the legacy digest alone cannot identify requests");
+ const original=join(f.dir,"original.json"), wrong=join(f.dir,"other.json");
+ fs.writeFileSync(original,payload);fs.writeFileSync(wrong,"[]");
+ for(const journal of [before,corrupt,after]){
+  assert.throws(()=>journal.recoverOriginal(wrong),{code:"recovery"});
+  journal.recoverOriginal(original);
+  assert.deepEqual(journal.state().commands,batch);
+  assert.throws(()=>journal.finish(()=>"unknown"),{code:"recovery"});
+  journal.finish(x=>group.receiptStatus(x));
+  journal.requireSettled();
+ }
+ const preserved=fs.readdirSync(join(f.dir,"partial-body")).find(x=>x.startsWith("group-attendance-evidence-legacy-body"));
+ assert.equal(fs.readFileSync(join(f.dir,"partial-body",preserved),"utf8"),payload.slice(0,20));
+ const cleanupDir=stateDir("cleanup");
+ fs.writeFileSync(join(cleanupDir,"group-attendance-request.guard"),guard);
+ fs.writeFileSync(join(cleanupDir,"group-attendance-request.json"),payload);
+ new GroupAttendanceJournal(cleanupDir).begin(batch);
+ fs.renameSync(join(cleanupDir,"group-attendance-request.json"),join(cleanupDir,"preserved-body.json"));
+ const cleanup=new GroupAttendanceJournal(cleanupDir);
+ assert.deepEqual(cleanup.state().commands,batch,"cleanup interruption preserves the new authority");
+ cleanup.finish(x=>group.receiptStatus(x));
+ cleanup.requireSettled();
+ partial.finish(x=>group.receiptStatus(x));
+ partial.requireSettled();
+ assert.equal(group.stats(tue,tue).studySeconds,14400);
+});
+
+function reviewPlan(ops,studentId,on,start,end){
+ return ops.saveAttendancePlan({id:randomUUID(),studentId,requestId:randomUUID(),expectedRevision:0,
+   startAt:shanghaiMinute(on,start),endAt:shanghaiMinute(on,end),exception:{confirmed:true,reason:"合成核对"}});
+}
+function reviewChoice(g,p,choice="same",phase="plan"){
+ return command("reconcile",{studentId:g.studentId,date:g.date,phase,preciseId:p.id,visitId:g.id,
+   expectedPreciseRevision:p.revision,expectedVisitRevision:g.revision,choice});
+}
+test("P1-02 retains each printed half independently across all overlap decisions",t=>{
+ t.mock.method(Date,"now",()=>shanghaiMinute(week,"09:00"));
+ const cases=[
+  ["10:00","16:00",["am"],"same",[true,true]],
+  ["10:00","16:00",["pm"],"same",[true,true]],
+  ["09:00","11:00",["am"],"same",[true,false]],
+  ["14:00","16:00",["pm"],"same",[false,true]],
+  ["10:00","16:00",["am","pm"],"same",[true,true]],
+  ["10:00","16:00",["am"],null,[true,true]],
+  ["10:00","16:00",["am"],"different",[true,true]],
+ ];
+ const f=fixture(t,cases.length);
+ for(const [index,[start,end,slots,decision]] of cases.entries()){
+  const studentId=f.students[index].id;
+  const p=reviewPlan(f.ops,studentId,sat,start,end);
+  const grouped=slots.map(slot=>f.group.apply(command("visit",{studentId,date:sat,slot,expectedRevision:0,add:true})).visit);
+  if(decision)f.group.apply(reviewChoice(grouped[0],p,decision));
+ }
+ const sheets=readMonthlySignin(f.ops,f.students,{month:"2027-01"});
+ assert.equal(sheets.reduce((n,b)=>n+b.sheets.length,0),8);
+ const saturday=sheets.find(b=>b.kind==="saturday");
+ for(const [index,[,,,,expected]] of cases.entries()){
+  const studentId=f.students[index].id;
+  assert.deepEqual(saturday.preview.groups.map(g=>g.members.filter(x=>x.studentId===studentId).length),expected.map(Number));
+ }
+});
+test("P1-03 rejects an overlap decision viewed before an independent revision",t=>{
+ t.mock.method(Date,"now",()=>shanghaiMinute(week,"09:00"));
+ const f=fixture(t),studentId=f.students[0].id;
+ const p=reviewPlan(f.ops,studentId,sat,"09:00","11:00");
+ const g=f.group.apply(command("visit",{studentId,date:sat,slot:"am",expectedRevision:0,add:true})).visit;
+ const stale=reviewChoice(g,p);
+ const changed=f.group.apply(edit(g,{note:"合成查看后的独立修改"})).visit;
+ assert.throws(()=>f.group.apply(stale),{code:"conflict"});
+ const exactStale=reviewChoice(changed,p);
+ const revised=f.ops.saveAttendancePlan({id:p.id,studentId,requestId:randomUUID(),expectedRevision:p.revision,
+  startAt:shanghaiMinute(sat,"09:30"),endAt:shanghaiMinute(sat,"11:00")});
+ assert.throws(()=>f.group.apply(exactStale),{code:"conflict"});
+ const fresh=reviewChoice(changed,revised);
+ const observed=f.group.apply(fresh);
+ assert.deepEqual(f.group.apply(fresh),observed);
+ assert.throws(()=>f.group.apply({...fresh,choice:"different"}),{code:"conflict"});
+ const beforeWithdrawal=reviewChoice(changed,revised,"different");
+ f.group.apply(command("transfer",{visitId:changed.id,expectedRevision:changed.revision,date:sat,slot:"pm"}));
+ assert.throws(()=>f.group.apply(beforeWithdrawal),{code:"conflict"});
+ assert.deepEqual(f.group.apply(fresh),observed,"receipt replay no longer reads current revisions");
+});
+test("P2-04 can explicitly re-enable a withdrawn group using its displayed revision",t=>{
+ t.mock.method(Date,"now",()=>shanghaiMinute(week,"09:00"));
+ const f=fixture(t),studentId=f.students[0].id;
+ const g=f.group.apply(command("visit",{studentId,date:sat,slot:"am",expectedRevision:0,add:true})).visit;
+ const moved=f.group.apply(command("transfer",{visitId:g.id,expectedRevision:g.revision,date:sat,slot:"pm"}));
+ const original=moved.visit;
+ const restore=command("reopen",{visitId:original.id,expectedRevision:original.revision,undoTarget:{id:moved.target.id,revision:moved.target.revision}});
+ const recovered=f.group.apply(restore);
+ assert.equal(recovered.visit.planState,"expected");
+ assert.equal(recovered.target.planState,"withdrawn");
+ assert.deepEqual(f.group.apply(restore),recovered);
+ assert.throws(()=>f.group.apply({...restore,requestId:randomUUID()}),{code:"conflict"});
+ const leave=f.group.apply(edit(recovered.visit,{status:"leave"})).visit;
+ const makeup=f.group.apply(command("transfer",{visitId:leave.id,expectedRevision:leave.revision,date:sat,slot:"pm"})).target;
+ const movedAgain=f.group.apply(command("transfer",{visitId:makeup.id,expectedRevision:makeup.revision,date:sun,slot:"am"})).target;
+ t.mock.method(Date,"now",()=>shanghaiMinute(sun,"17:00"));
+ const visit=f.group.apply(edit(movedAgain,{status:"attended",studySeconds:5400})).visit;
+ const corrected=f.group.apply(command("transfer",{visitId:visit.id,expectedRevision:visit.revision,date:sun,slot:"pm",correctActual:true})).target;
+ f.group.apply(command("transfer",{visitId:corrected.id,expectedRevision:corrected.revision,date:sun,slot:"am",correctActual:true}));
+ assert.deepEqual([f.group.stats(sat,sun).count,f.group.stats(sat,sun).studySeconds],[1,5400]);
+ const history=f.ops.protectionConnection().prepare("SELECT count(*) AS n FROM attendance_group_visit_versions WHERE visit_id=?").get(visit.id);
+ assert(history.n>=4);
+ assert.equal(validateProtection(f.backup()).summary.m1Version,17);
 });
 

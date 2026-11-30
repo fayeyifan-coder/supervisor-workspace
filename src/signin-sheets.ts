@@ -36,7 +36,7 @@ export function readSigninPlan(store: OperationsDatabase, students: Student[], r
   const preview: SigninPreview = { input, dates, groups: (kind === "weekday" ? ["周二至周五"] :
     periods.map(slot => slot.start + "–" + slot.end)).map(label => ({ label, members: [] })), warnings: [] };
   const grouped=store.groupingEnabled?store.groupedAttendance().printRoster(dates):undefined;
-  const { visits, conflicts } = store.plannedSigninVisits(dates[0], dates.at(-1)!, now,printDates!==undefined,grouped?.suppressed);
+  const { visits, conflicts } = store.plannedSigninVisits(dates[0], dates.at(-1)!, now,printDates!==undefined);
   const add = (row: { studentId: string; startAt: number; endAt: number }, source: SigninSource, conflict = false) => {
     if (selected && row.studentId !== selected) return;
     const alias = names.get(row.studentId);
@@ -65,7 +65,9 @@ export function readSigninPlan(store: OperationsDatabase, students: Student[], r
   };
   visits.forEach(row => add(row, row.source));
   conflicts.forEach(row => add(row, "rule", true));
-  for(const row of grouped?.visits??[]){
+  // These are memberships, deduplicated by student and date within each printed group.
+  // Resolving a morning overlap must not remove the original afternoon membership.
+  for(const row of grouped??[]){
     if(selected&&row.studentId!==selected)continue;
     const alias=names.get(row.studentId);
     if(alias===undefined)invalid("分组签到名单发现无法关联的学生。");

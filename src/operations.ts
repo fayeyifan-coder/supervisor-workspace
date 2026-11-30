@@ -371,14 +371,14 @@ export class OperationsDatabase {
   }
 
   // Print previews use recorded plans first. Future occurrences can be previewed without creating attendance rows.
-  plannedSigninVisits(from: string, to: string, now = Date.now(), includeUnmaterializedPast=false, excluded?:ReadonlySet<string>) {
+  plannedSigninVisits(from: string, to: string, now = Date.now(), includeUnmaterializedPast=false) {
     if (!this.flexibilityEnabled) recovery("当前档案尚未启用签到表。");
     const range = scheduleCommand({ action: "generate", from, to });
     if (range.action !== "generate") invalid("签到表日期无效。");
     const fromAt = shanghaiMinute(range.from, "00:00")!, toAt = shanghaiMinute(shiftDate(range.to, 1), "00:00")!;
     const plans = this.listAttendancePlans(fromAt, toAt);
     const visits: { studentId: string; startAt: number; endAt: number; source: "appointment" | "rule" }[] =
-      plans.filter(plan=>isExpectedVisit(plan)&&!excluded?.has(plan.id)).map(({ studentId, startAt, endAt }) => ({ studentId, startAt, endAt, source: "appointment" }));
+      plans.filter(isExpectedVisit).map(({ studentId, startAt, endAt }) => ({ studentId, startAt, endAt, source: "appointment" }));
     const occupying = plans.filter(plan => plan.status !== "cancelled" && plan.status !== "absent")
       .map(({ studentId, startAt, endAt }) => ({ studentId, startAt, endAt }));
     const conflicts: { studentId: string; startAt: number; endAt: number }[] = [];

@@ -25,6 +25,7 @@ const api: WorkspaceApi = {
   groupedAttendance: week => ipcRenderer.invoke("batch7b:grouped-attendance",week),
   groupedAttendanceStats: (from,to,studentId) => ipcRenderer.invoke("batch7b:grouped-attendance-stats",from,to,studentId),
   groupedAttendancePending: () => ipcRenderer.invoke("batch7b:grouped-attendance-pending"),
+  recoverGroupedAttendance: action => ipcRenderer.invoke("batch7b:recover-grouped-attendance",action),
   changeGroupedAttendance: commands => ipcRenderer.invoke("batch7b:change-grouped-attendance",commands),
   schedulePlan: (id: string) => ipcRenderer.invoke("r2b:schedule-plan", id),
   saveSchedulePlan: (input: ScheduleSaveInput) => ipcRenderer.invoke("r2b:save-schedule-plan", input),
