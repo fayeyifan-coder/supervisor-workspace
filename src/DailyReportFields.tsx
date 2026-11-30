@@ -221,7 +221,7 @@ export function ReportFields({date,value,settings,facts,onChange,onSaveCombinati
       {nextWeekAvailable&&<label className="report-check"><input type="checkbox" checked={value.nextWeek}
         onChange={event=>onChange({nextWeek:event.target.checked})}/>用「下周计划」标题</label>}
     </div>
-    {value.type==="branch"&&<div className="report-section">
+    {value.type==="branch"&&<section className="report-section" aria-label="课消与出勤率">
       <h3>课消与出勤率</h3>
       <p className="muted">四个时段人数分别登记，全天人数按学生去重，不累计时段人数。出勤率和课消按核定口径填写。</p>
       {facts&&<p className="muted">半日分组的去重人数参考：应到 {facts.statistics.values.day.expected||"—"}，实到 {facts.statistics.values.day.actual||"—"}。</p>}
@@ -230,9 +230,10 @@ export function ReportFields({date,value,settings,facts,onChange,onSaveCombinati
         <label>今日课消<input maxLength={30} value={value.todayLessons} onChange={e=>onChange({todayLessons:e.target.value})}/></label>
         <label>出勤率（人工核对）<input maxLength={20} value={value.branchRate??""}
           onChange={e=>onChange({branchRate:e.target.value})}/></label>
-        <label>截止目前课消总计<input maxLength={30} value={value.monthLessons} onChange={e=>onChange({monthLessons:e.target.value})}/></label>
+        <label>截止目前课消总计<input maxLength={30} value={value.branchLessonTotal??""}
+          onChange={e=>onChange({branchLessonTotal:e.target.value})}/></label>
       </div>
-    </div>}
+    </section>}
   </>;
 }
 

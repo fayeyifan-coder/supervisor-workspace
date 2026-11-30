@@ -58,6 +58,7 @@ test("campus weekend default prints per-slot heads and keeps manual totals outsi
  draft.slots[0].items=[{...use("合成重复工作"),category:"督学管理"},use("尚待核对","review")];
  draft.slots[1].items=[{...use("合成重复工作"),category:"督学管理"},{...use("合成课堂整理"),category:"督学管理"}];
  draft.attendance.day.rate="99%";
+ draft.monthLessons="合成月累计";
  draft.plan="休息";
  assert.equal(reportSummaryDraft(draft.slots),"督学管理：合成重复工作；合成课堂整理");
  const expected=[
@@ -69,8 +70,10 @@ test("campus weekend default prints per-slot heads and keeps manual totals outsi
   "今日总结：","1.","明日计划：","1.休息","今日课消：","出勤率：","截止目前课消总计：",
  ].join("\n");
  assert.equal(renderReportBody(sat,draft),expected);
- draft.nextWeek=true;draft.branchRate="已核对的人工值";
+ draft.nextWeek=true;draft.branchRate="已核对的人工值";draft.branchLessonTotal="合成校区累计";
  assert.match(renderReportBody(sat,draft),/下周计划：\n1.休息\n今日课消：\n出勤率：已核对的人工值/);
+ assert.match(renderReportBody(sat,draft),/截止目前课消总计：合成校区累计$/);
+ assert.doesNotMatch(renderReportBody(sat,{...draft,type:"weekend",templateVersion:1}),/合成校区累计/);
  assert.equal(useReportStructure(sun,defaults,draft).slots[0].heads,undefined);
 });
 

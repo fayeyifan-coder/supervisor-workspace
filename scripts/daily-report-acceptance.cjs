@@ -125,6 +125,8 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  await set('.report-slot-heads input[aria-label="时段 1 应出勤"]',"7");
  await click("填入明日休息",".report-reflection button");
  assert.match(await preview(),/明日计划：\n1\.休息\n今日课消：\n出勤率：\n截止目前课消总计：/);
+ await set('.report-editor [aria-label="课消与出勤率"] label:nth-of-type(3) input',"合成校区累计");
+ assert.match(await preview(),/截止目前课消总计：合成校区累计$/);
  await click("添加工作事项",".report-time-slot:first-of-type button");
  await set(".report-time-slot:first-of-type textarea","合成通用开场事项");
  await click("保存通用事项为组合",".report-time-slot:first-of-type button");
@@ -133,6 +135,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  await tab("编辑日报");
  await profileShot("daily-report-weekend-campus.png");
  await select(".report-basics select","weekend");
+ assert.doesNotMatch(await preview(),/合成校区累计/);
  assert.match(await preview(),/应出勤人数\n实际出勤人数\n出勤率：/);
  assert.match(await preview(),/今日课消：\n当月总课消:/);
  assert.equal(await ui('document.querySelectorAll(".report-time-slot").length'),4);

@@ -31,11 +31,12 @@
 .report-items li, .report-library li { margin: 0 0 9px; }
 .report-items .report-actions { margin-top: 3px; justify-content: flex-end; font-size: 13px; }
 .report-items .report-actions span { margin-right: auto; }
-.report-item-category { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.report-item-category { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; flex: 0 0 auto; }
 .report-item-category select { min-height: 29px; padding: 3px 5px; }
 .report-slot-heads { margin-top: 8px; }
 .report-reference-archive > .panel { margin: 12px 0; }
 .report-reference-archive .report-actions { margin-top: 8px; }
+.report-reference-archive .report-history-body textarea { font-weight: normal; }
 .report-inline { margin: 9px 0; border: 1px solid var(--line); }
 .report-stat-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; font-size: 13px; }
 .report-stat-grid dd { margin: 0; font-variant-numeric: tabular-nums; }

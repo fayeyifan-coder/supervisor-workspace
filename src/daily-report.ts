@@ -107,7 +107,8 @@ function reportDraft(value:unknown):ReportDraft{
     studentCount:line(x.studentCount,20),slots,attendance:{am:numbers(attendance.am),pm:numbers(attendance.pm),day:numbers(attendance.day)},
     attendanceRefs:unique(list(x.attendanceRefs,320).map(ref),reportReferenceKey),todayLessons:line(x.todayLessons,30),
     monthLessons:line(x.monthLessons,30),summary:text(x.summary,5000),plan:text(x.plan,5000),nextWeek:bool(x.nextWeek),
-    ...(x.branchRate===undefined?{}:{branchRate:line(x.branchRate,20)})};
+    ...(x.branchRate===undefined?{}:{branchRate:line(x.branchRate,20)}),
+    ...(x.branchLessonTotal===undefined?{}:{branchLessonTotal:line(x.branchLessonTotal,30)})};
   if(Buffer.byteLength(JSON.stringify(result))>128*1024)return invalid("日报内容或来源过多，请减少未使用的条目。");
   return result;
 }

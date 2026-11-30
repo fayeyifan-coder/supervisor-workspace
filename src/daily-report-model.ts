@@ -23,7 +23,8 @@ export interface ReportNumbers {expected:string;actual:string;rate:string}
 export interface ReportDraft {
   type:ReportType;templateVersion:1|2;settingsRevision:number;identity:ReportIdentity;monthWeek:string;studentCount:string;
   slots:ReportSlot[];attendance:{am:ReportNumbers;pm:ReportNumbers;day:ReportNumbers};
-  attendanceRefs:ReportRef[];todayLessons:string;monthLessons:string;summary:string;plan:string;nextWeek:boolean;branchRate?:string;
+  attendanceRefs:ReportRef[];todayLessons:string;monthLessons:string;summary:string;plan:string;nextWeek:boolean;
+  branchRate?:string;branchLessonTotal?:string;
 }
 export interface ReportRevision {
   date:string;revision:number;state:"draft"|"confirmed";draft:ReportDraft;body:string;
@@ -95,7 +96,7 @@ export function renderReportBody(date:string,draft:ReportDraft):string{
   const planTitle=draft.nextWeek&&(draft.type==="branch"||weekday(date)===0)?"下周计划：":"明日计划：";
   if(draft.type==="branch")return [...head,...slotLines(draft.slots,true),
     "今日总结：",...numberLines(draft.summary),planTitle,...numberLines(draft.plan),
-    "今日课消："+draft.todayLessons,"出勤率："+(draft.branchRate??""),"截止目前课消总计："+draft.monthLessons].join("\n");
+    "今日课消："+draft.todayLessons,"出勤率："+(draft.branchRate??""),"截止目前课消总计："+(draft.branchLessonTotal??"")].join("\n");
   const morning=slotLines(draft.slots.filter(slot=>slot.half==="am")),afternoon=slotLines(draft.slots.filter(slot=>slot.half==="pm"));
   const content=draft.type==="weekday"?slotLines(draft.slots):draft.type==="brief"?[...morning,...afternoon]:[
     ...morning,"","",...halfLines(draft.attendance.am),"","",
