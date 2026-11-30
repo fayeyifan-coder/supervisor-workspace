@@ -92,7 +92,8 @@ test("saved text is immutable across confirmation and repair, with idempotency, 
  assert.deepEqual(f.m1.saveDailyReport(confirm),first);
  assert.throws(()=>f.m1.saveDailyReport({...confirm,body:"更改后"}),{code:"conflict"});
  assert.throws(()=>f.m1.saveDailyReport(input(fri,draft,"合成陈旧请求","draft",1)),{code:"conflict"});
- const revised=f.m1.saveDailyReport(input(fri,draft,"合成确认版第二次修订","confirmed",2));
+ assert.deepEqual(reportStudentReferences(db,sat,f.studentId),[],"structured content removed from confirmed text is not history");
+ const revised=f.m1.saveDailyReport(input(fri,draft,"合成确认版第二次修订\n1.需核对的旧问题","confirmed",2));
  assert.deepEqual(readReportDay(db,fri).history.map(item=>item.body),[revised.body,raw,saved.body]);
  assert.equal(first.confirmedAt,first.savedAt);
  assert.equal(lastReportOfType(db,sat,"weekday").revision,3);

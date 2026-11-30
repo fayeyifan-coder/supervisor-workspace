@@ -112,7 +112,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  await click("复制全文",".report-preview button");
  assert.equal(await main("globalThis.reportClipboard"),raw);
  await click("修订已确认日报",".report-status button");
- const revised="合成修订版\n"+raw;
+ const revised="合成修订版\n"+raw+"1.合成日报甲 · 数学 · 合成当日分式学习（部分完成）";
  await set(".report-preview textarea",revised);
  await click("确认留档",".report-save-actions button");
  await wait(async()=> (await entry(friday)).history[0]?.revision===3,"new confirmed revision");

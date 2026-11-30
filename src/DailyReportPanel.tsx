@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import type {Student,WorkspaceApi} from "./contracts";
 import {newReportDraft,newReportSlot,renderReportBody,reportBodyLimit,reportTypes,useReportStructure,validReportDate,
-  reportItemCategory,reusableReportItems,type ReportCombination,type ReportReference,type ReportSlot,
+  confirmedReportItems,reportItemCategory,reusableReportItems,type ReportCombination,type ReportReference,type ReportSlot,
   type ReportCandidate,type ReportDay,type ReportDraft,type ReportFacts,type ReportItem,type ReportListing,
   type ReportRevision,type ReportSave,type ReportSettings} from "./daily-report-model";
 import {ReportFields,ReportReferences,ReportSettingsFields} from "./DailyReportFields";
@@ -306,7 +306,7 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
               <div className="report-actions"><span>{recent.date} · 第 {recent.revision} 版</span>
                 <button type="button" className="secondary" onClick={()=>insertStructure(recent)}>只沿用时段结构</button></div>
               <details><summary>查看历史原文，可选择需要的句子</summary><pre className="report-paper report-historical">{recent.body}</pre></details>
-              <ul className="report-candidate-list">{recent.draft.slots.flatMap(slot=>slot.items.filter(item=>item.state==="ready"&&item.text.trim())).map(item=>
+              <ul className="report-candidate-list">{confirmedReportItems(recent).map(item=>
                 <li key={item.id}><strong>{item.text}</strong><button type="button" className="secondary" onClick={()=>insert("",{
                   text:item.text,status:"历史参考",category:reportItemCategory(item),
                   ref:{kind:"history",id:recent.date+"/"+item.id,revision:String(recent.revision),studentIds:item.ref?.studentIds??[]},

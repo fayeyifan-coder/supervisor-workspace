@@ -122,6 +122,13 @@ export function reusableReportItems(slot:ReportSlot):ReportItem[]{
   return slot.items.filter(item=>item.state==="ready"&&item.text.trim()&&
     (!item.ref||item.ref.kind==="library"&&!item.ref.studentIds.length));
 }
+export function confirmedReportItems(report:ReportRevision):ReportItem[]{
+  if(report.state!=="confirmed")return [];
+  const lines=(value:string)=>value.split(/\r\n?|\n/).map(line=>line.trim());
+  const confirmed="\n"+lines(report.body).map(line=>line.replace(/^\d+[.．、]\s*/,"")).join("\n")+"\n";
+  return report.draft.slots.flatMap(slot=>slot.items.filter(item=>item.state==="ready"&&
+    item.text.trim()&&confirmed.includes("\n"+lines(item.text.trim()).join("\n")+"\n")));
+}
 export function reportSummaryDraft(slots:readonly ReportSlot[]):string{
   const grouped=new Map<ReportCategory,Set<string>>();
   for(const slot of slots)for(const item of slot.items){

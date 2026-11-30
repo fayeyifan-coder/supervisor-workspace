@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 import type {DatabaseSync} from "node:sqlite";
 import {blankReportIdentity,reportBodyLimit,reportCategories,reportSourceLabels,reportLayoutVersion,reportStorageType,reportTypes,validReportDate,
-  reportReferenceKinds,reportItemCategory,type ReportCombination,type ReportReference,type ReportReferenceKind,
+  reportReferenceKinds,reportItemCategory,confirmedReportItems,type ReportCombination,type ReportReference,type ReportReferenceKind,
   type ReportCandidate,type ReportDay,type ReportDraft,type ReportIdentity,type ReportItem,type ReportListing,type ReportNumbers,
   type ReportRef,type ReportRevision,type ReportSave,type ReportSettings,type ReportSlot,type ReportTemplateItem,type ReportType} from "./daily-report-model";
 import {planObject} from "./study-plans";
@@ -202,9 +202,9 @@ export function reportStudentReferences(db:DatabaseSync,date:unknown,studentId:u
     AND EXISTS (SELECT 1 FROM json_each(r.draft_json,'$.slots') s,json_each(s.value,'$.items') i,
      json_each(i.value,'$.ref.studentIds') j WHERE j.value=? AND json_extract(i.value,'$.state')='ready')
     ORDER BY report_on DESC LIMIT 15`).all(reportDate(date),student).map(fromRow);
-  return rows.flatMap(row=>row.draft.slots.flatMap(slot=>slot.items.flatMap(item=>item.state==="ready"&&item.ref?.studentIds.includes(student)
+  return rows.flatMap(row=>confirmedReportItems(row).flatMap(item=>item.ref?.studentIds.includes(student)
     ?[{ref:{kind:"history" as const,id:row.date+"/"+item.id,revision:String(row.revision),studentIds:[student]},
-      status:row.date+" · 历史参考",text:item.text,category:reportItemCategory(item)}]:[]))).slice(0,20);
+      status:row.date+" · 历史参考",text:item.text,category:reportItemCategory(item)}]:[])).slice(0,20);
 }
 
 function verifyLibraryLinks(db:DatabaseSync,rows:ReportTemplateItem[],hasReferences:boolean):void{
