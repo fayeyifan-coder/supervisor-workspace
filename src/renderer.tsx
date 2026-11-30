@@ -30,6 +30,7 @@ import { lifecycleLabels, type LifecycleChange, type LifecycleStatus } from "./s
 import { studentRecordDefinitions, type StudentRecordKind } from "./student-records";
 import { TeachingOfficePanel, type OfficeSection } from "./TeachingOfficePanel";
 import { SopPanel } from "./SopPanel";
+import { DailyReportPanel } from "./DailyReportPanel";
 import { gradeKey, groupByGrade, type GradeKey } from "./grade-groups";
 import type { SopLink } from "./sop-model";
 import "./styles.css";
@@ -158,7 +159,7 @@ function App() {
   }, [api]);
   const [students, setStudents] = useState<Student[]>();
   const [scheduleEnabled, setScheduleEnabled] = useState<boolean>();
-  const [page, setPage] = useState<"schedule" | "board" | "group-attendance" | "students" | "plan-board" | "learning-board" | "teaching-office" | "sop">("schedule");
+  const [page, setPage] = useState<"schedule" | "board" | "group-attendance" | "students" | "plan-board" | "learning-board" | "teaching-office" | "sop" | "daily-report">("schedule");
   const [officeSection,setOfficeSection]=useState<{section:OfficeSection}>();
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [protectionBusy, setProtectionBusy] = useState(false);
@@ -490,6 +491,8 @@ function App() {
           disabled={locked||editorBusy||intakeOpen} onClick={()=>navigate("sop")}>督学工作流 SOP</button>}
         {scheduleEnabled&&studentRecordVersion>=17&&<button type="button" className="secondary" aria-current={page==="group-attendance"?"page":undefined}
           disabled={!students||locked||editorBusy||intakeOpen} onClick={()=>{setGroupStudent(undefined);navigate("group-attendance");}}>今日到课</button>}
+        {studentRecordVersion>=18&&students&&<button type="button" className="secondary" aria-current={page==="daily-report"?"page":undefined}
+          disabled={locked||editorBusy||intakeOpen} onClick={()=>navigate("daily-report")}>每日日报</button>}
         {studentRecordVersion>=16&&students&&<button type="button" className="secondary" aria-current={page==="teaching-office"?"page":undefined}
           disabled={locked||editorBusy||intakeOpen} onClick={()=>navigate("teaching-office")}>教学办公</button>}
         {scheduleEnabled&&<button className="secondary" type="button" aria-current={showingWorkspace ? "page" : undefined}
@@ -517,6 +520,9 @@ function App() {
       requestedSection={officeSection}/></div>}
     {studentRecordVersion>=17&&students&&<div className="schedule-page" hidden={page!=="sop"||Boolean(learning)}>
       <SopPanel api={api} visible={page==="sop"&&!learning} onNavigate={followSopLink}/>
+    </div>}
+    {studentRecordVersion>=18&&students&&<div hidden={page!=="daily-report"||Boolean(learning)}>
+      <DailyReportPanel api={api} students={students} visible={page==="daily-report"&&!learning}/>
     </div>}
     {planImportOpen&&students&&<StudyPlanImportPanel api={api} students={students} onClose={()=>setPlanImportOpen(false)}
       onSaved={()=>setPlanRefresh(value=>value+1)} />}

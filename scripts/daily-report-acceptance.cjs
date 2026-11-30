@@ -1,0 +1,178 @@
+const assert=require("node:assert/strict");
+const {randomUUID}=require("node:crypto");
+const {readFile}=require("node:fs/promises");
+const {join}=require("node:path");
+const {validateProtection}=require("../build/offline-protection.js");
+const {mondayOf,shanghaiParts,shiftDate}=require("../build/schedule-calendar.js");
+
+module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,select,profileShot,E,output,activateSyntheticRecovery,reopen}){
+ assert.equal(ok(await api("workspaceInfo")).mode,"synthetic");
+ assert.equal(ok(await api("studentRecordVersion")),18);
+ const now=mondayOf(shanghaiParts(Date.now()).date);
+ const friday=shiftDate(now,-3),saturday=shiftDate(now,-2),sunday=shiftDate(now,-1);
+ const identity={campus:"合成校区",role:"合成岗位",teacher:"合成老师"};
+ const students=[];
+ for(const alias of ["合成日报甲","合成日报乙"]){
+  students.push(ok(await api("createStudent",{id:randomUUID(),alias,grade:"六年级",subjects:"数学",goal:"",notes:""})));
+ }
+ const lesson={id:randomUUID(),studentId:students[0].id,date:friday,subject:"数学",content:"合成当日分式学习",completion:"partial",
+  mastery:"unassessed",tags:[],problem:"合成分式问题",intervention:"",next:"",source:"other",attendanceId:null,taskId:null,priorTaskId:null,planning:null};
+ ok(await api("addQuickLesson",lesson));
+ const work=ok(await api("saveWorkItem",{id:randomUUID(),title:"合成日报工作日志",workDate:friday,studentId:null,startedAt:"",notes:"",nextStep:""}));
+ ok(await api("setWorkItemStatus",work.id,"done"));
+ await reopen();
+ assert.deepEqual(await ui('[...document.querySelectorAll(".workspace-primary button")].map(b=>b.textContent.trim())'),
+  ["督学工作流 SOP","今日到课","每日日报","教学办公","学生档案"]);
+ assert.equal(await ui('document.querySelector(".workspace-primary [aria-current=page]").textContent'),"督学工作流 SOP");
+ const open=()=>click("每日日报",".workspace-primary button");
+ await open();
+ await wait(()=>ui('Boolean(document.querySelector(".daily-report .report-basics"))'),"new report ready");
+
+ async function set(selector,value){
+  return ui(`(()=>{
+   const el=document.querySelector(${JSON.stringify(selector)});
+   const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+   Object.getOwnPropertyDescriptor(proto,"value").set.call(el,${JSON.stringify(value)});
+   el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));
+   return true;
+  })()`);
+ }
+ async function disclosure(name){
+  await ui(`(()=>{
+   const node=[...document.querySelectorAll(".daily-report summary")].find(el=>el.textContent.trim()===${JSON.stringify(name)});
+   if(!node.parentElement.open)node.click();
+   return true;
+  })()`);
+ }
+ const tab=name=>click(name,".report-tabs button");
+ const entry=(date)=>okResult("reportDay",date);
+ const okResult=async(name,...args)=>ok(await api(name,...args));
+ const preview=()=>ui('document.querySelector(".report-preview pre")?.textContent');
+ const date=async value=>{
+  await set(".daily-report .schedule-heading input",value);
+  await wait(()=>ui('document.querySelector(".daily-report .schedule-heading input").value==='+
+    JSON.stringify(value)+'&&Boolean(document.querySelector(".report-preview"))'),"report date "+value);
+ };
+
+ await tab("本机设置");
+ await set(".report-settings .report-fields label:nth-child(1) input",identity.campus);
+ await set(".report-settings .report-fields label:nth-child(2) input",identity.role);
+ await set(".report-settings .report-fields label:nth-child(3) input",identity.teacher);
+ await click("新增常用事项",".report-settings button");
+ await set(".report-library textarea","合成归档核对工作");
+ await click("保存本机设置",".report-settings button");
+ await wait(async()=> (await entry(friday)).settings.revision===1,"local settings");
+ await tab("编辑日报");
+ await date(friday);
+ await wait(()=>ui('Boolean(document.querySelector(".report-basics select"))'),"weekday editor");
+ assert.equal(await ui('document.querySelector(".report-basics select").value'),"weekday");
+ await click("加入周内时段预设",".report-editor button");
+ assert.equal(await ui('document.querySelectorAll(".report-time-slot").length'),3);
+ await click("添加时间段",".report-editor button");
+ assert.equal(await ui('document.querySelectorAll(".report-time-slot").length'),4);
+ await ui('document.querySelector("[aria-label=\"删除时间段 4\"]").click();true');
+ assert.equal(await ui('document.querySelectorAll(".report-time-slot").length'),3);
+ await disclosure("插入事实、句式和常用事项");
+ await wait(()=>ui('document.querySelector(".report-references").innerText.includes("合成当日分式学习")'),"facts read");
+ await click("选入",'.report-references section[aria-label="当天事实"] li:first-child button');
+ await click("选入",'.report-references section[aria-label="当天事实"] li:first-child button');
+ assert.equal(await ui('document.querySelectorAll(".report-time-slot textarea").length'),1);
+ await click("插入待核对事项",'.report-references section[aria-label="可编辑常用事项"] button');
+ assert.equal(await ui('Array.from(document.querySelectorAll(".report-save-actions button")).find(b=>b.textContent==="确认留档").disabled'),true);
+ await click("核对并纳入正文",".report-items button");
+ assert.match(await preview(),/2\.合成归档核对工作/);
+ await ui('document.querySelector("[aria-label=\"事项 2上移\"]").click();true');
+ assert.match(await preview(),/1\.合成归档核对工作/);
+ assert.match(await preview(),/2\.合成日报甲.*部分完成/);
+ await ui('document.querySelector("[aria-label=\"时间段 2上移\"]").click();true');
+ assert((await preview()).indexOf("⏰13:00-15:00")<(await preview()).indexOf("⏰9:00-12:00"));
+ await click("今日到课",".workspace-primary button");
+ assert.equal(await ui("window.profileSwitchReady(false)"),false);
+ assert.equal((await api("activateRecovery")).code,"busy");
+ await open();
+ assert.match(await preview(),/2\.合成日报甲/);
+ await profileShot("daily-report-weekday.png");
+ await click("编辑最终全文",".report-preview button");
+ const raw="合成人工正文 ⏰\n\n1. 保留空行和末尾空格  \n";
+ await set(".report-preview textarea",raw);
+ await set(".report-reflection label:first-child textarea","这段结构化编辑不能覆盖人工正文");
+ await click("保存草稿",".report-save-actions button");
+ await wait(async()=> (await entry(friday)).history[0]?.state==="draft","draft saved");
+ await reopen();
+ await open();await date(friday);
+ await wait(()=>ui('Boolean(document.querySelector(".report-preview textarea"))'),"saved manual draft recovered");
+ assert.equal(await ui('document.querySelector(".report-preview textarea").value'),raw);
+ await click("确认留档",".report-save-actions button");
+ await wait(async()=> (await entry(friday)).history[0]?.state==="confirmed","confirmed");
+ assert.equal((await entry(friday)).history[0].body,raw);
+ await main("globalThis.reportClipboard='';"+E+".clipboard.writeText=value=>{globalThis.reportClipboard=value;};true");
+ await click("复制全文",".report-preview button");
+ assert.equal(await main("globalThis.reportClipboard"),raw);
+ await click("修订已确认日报",".report-status button");
+ const revised="合成修订版\n"+raw;
+ await set(".report-preview textarea",revised);
+ await click("确认留档",".report-save-actions button");
+ await wait(async()=> (await entry(friday)).history[0]?.revision===3,"new confirmed revision");
+ assert.equal((await entry(friday)).history[1].body,raw);
+
+ await date(saturday);
+ await wait(()=>ui('Boolean(document.querySelector(".report-basics select"))'),"weekend editor");
+ assert.equal(await ui('document.querySelector(".report-basics select").value'),"weekend");
+ assert.match(await preview(),/应出勤人数\n实际出勤人数\n出勤率：/);
+ assert.match(await preview(),/今日课消：\n当月总课消:/);
+ assert.equal(await ui('document.querySelectorAll(".report-time-slot").length'),4);
+ await profileShot("daily-report-weekend-full.png");
+ await select(".report-basics select","brief");
+ assert.doesNotMatch(await preview(),/出勤|课消|数据汇总/);
+ await profileShot("daily-report-weekend-brief.png");
+ await click("保存草稿",".report-save-actions button");
+ await wait(async()=> (await entry(saturday)).history.length===1,"brief saved");
+
+ await date(sunday);
+ await wait(()=>ui('Boolean(document.querySelector(".report-basics select"))'),"Sunday editor");
+ await disclosure("插入事实、句式和常用事项");
+ await select('.report-references select[multiple]',students[0].id);
+ await click("查看所选学生历史参考",".report-references button");
+ await wait(()=>ui('document.querySelector(".report-references").innerText.includes("历史参考")&&'+
+  'Array.from(document.querySelectorAll(".report-references button")).some(b=>b.textContent==="参考此项")'),"student-specific history");
+ await click("参考此项",".report-references button");
+ assert.doesNotMatch(await preview(),/合成当日分式学习/);
+ await click("核对并纳入正文",".report-items button");
+ assert.match(await preview(),/合成当日分式学习/);
+ await click("保存草稿",".report-save-actions button");
+ await wait(async()=> (await entry(sunday)).history.length===1,"historical reference draft");
+ await click("粘贴导入日报",".report-preview button");
+ const pasted="  合成导入旧日报\n\n原样正文：⏰\n";
+ await set(".report-preview textarea",pasted);
+ await click("确认留档",".report-save-actions button");
+ await wait(async()=> (await entry(sunday)).history[0]?.origin==="pasted","imported confirmation");
+ assert.equal((await entry(sunday)).history[0].body,pasted);
+ await tab("日报历史");
+ await set(".daily-report .report-fields.panel input:first-of-type",friday);
+ await wait(()=>ui('document.querySelector(".report-history")?.innerText.includes('+JSON.stringify(friday)+')'),"date filter");
+ const rowButton=`[...document.querySelectorAll(".report-history li")].find(li=>li.innerText.includes(${JSON.stringify(friday)})).querySelector("button").click();true`;
+ await ui(rowButton);
+ await wait(()=>ui('Boolean(document.querySelector(".report-history-body select"))'),"history body");
+ await select(".report-history-body select","2");
+ assert.equal(await ui('document.querySelector(".report-history-body pre").textContent'),raw);
+ await click("复制历史全文",".report-history-body button");
+ assert.equal(await main("globalThis.reportClipboard"),raw);
+ await profileShot("daily-report-history.png");
+
+ await main(E+".dialog.showOpenDialog=async()=>({canceled:false,filePaths:["+JSON.stringify(output)+"]});true");
+ const backup=await okResult("exportProtection");
+ const backupPath=join(backup.location,"workspace.swbackup");
+ const backupBytes=await readFile(backupPath);
+ assert.equal(validateProtection(backupBytes).summary.m1Version,18);
+ await main(E+".dialog.showOpenDialog=async()=>({canceled:false,filePaths:["+JSON.stringify(backupPath)+"]});true");
+ await main(E+".dialog.showMessageBox=async()=>({response:1});true");
+ const restored=await okResult("restoreProtection");
+ await activateSyntheticRecovery(join(restored.location,"restore.ready"));
+ assert.equal((await entry(friday)).history[0].body,revised);
+ assert.equal((await entry(sunday)).history[0].body,pasted);
+ const exported=await okResult("prepareBusinessExport",{includeSourceText:false});
+ assert.equal(exported.tables.length,49);
+ assert.equal(exported.tables.find(item=>item.table==="daily_report_revisions").exportedRows,6);
+ return {schema:18,formats:3,versionsPreserved:true,sourceDedup:true,manualBodyPreserved:true,profileSwitchProtection:true,
+  historyCopySameText:true,clipboard:"synthetic in-process substitute",nativeRestoreAndActivation:true,exportTables:49};
+};

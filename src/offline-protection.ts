@@ -22,6 +22,8 @@ import { worklogProtection } from "./worklog";
 import { operationsProtection, operationsProtectionFor, verifyOperationsStudentLinks, type OperationsLayout } from "./operations-schema";
 import { groupTables } from "./attendance-group-schema";
 import { sopTables, verifySopStructure } from "./sop-schema";
+import {reportTables} from "./daily-report-schema";
+import {verifyReportStructure} from "./daily-report";
 
 const fourLayouts = [m1Protection, worklogProtection, growthProtection, intakeProtection] as const;
 const fiveLayouts = [...fourLayouts, operationsProtection] as const;
@@ -266,6 +268,11 @@ function summary(dbs: DatabaseSync[], manifest: Omit<Manifest, "databases">): Pr
   if (manifest.m1UpgradedFrom && (m1Version === 2 || manifest.m1SourceVersion === 1) &&
       (count(m1, "student_edits") !== 0 || count(m1, "student_edit_pending") !== 0)) {
     reject("从 M1 v1 升级的编辑历史与待核对请求必须为空。");
+  }
+  if(m1Version>=18){
+    verifyReportStructure(m1);
+    if(manifest.m1UpgradedFrom&&(manifest.m1SourceVersion??1)<18&&reportTables.some(table=>count(m1,table)))
+      reject("升级新增的每日日报表必须为空。");
   }
   if (manifest.m1UpgradedFrom && m1Version >= 3 && (manifest.m1SourceVersion ?? 1) < 3 &&
       (count(m1, "parent_concerns") !== 0 || count(m1, "parent_followups") !== 0)) {

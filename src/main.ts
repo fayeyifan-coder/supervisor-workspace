@@ -5,6 +5,9 @@ import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { parseSopTemplate, readSopDraft, readSopWeek, sopTemplateBytes, sopTemplateLimit, sopWeekStart } from "./sop";
 import type { SopSource } from "./sop-model";
+import {readReportDay,listReportDays,lastReportOfType,reportStudentReferences} from "./daily-report";
+import {readReportFacts} from "./daily-report-sources";
+import {reportBodyLimit,validReportDate} from "./daily-report-model";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { channels, type Failure, type Result, type WorkspaceInfo } from "./contracts";
 import { failure as workspaceFailure, latestM1Version, WorkspaceDatabase, WorkspaceFault, type M1Version } from "./database";
@@ -883,6 +886,27 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   }
   handle(channels.copyOfficeFeedback,(event,value:unknown)=>protect(event,async()=>copyLocalText(value,500,"请输入有效的反馈初稿。")));
   handle(channels.copyTeachingSummary,(event,value:unknown)=>protect(event,async()=>copyLocalText(value,256*1024,"教学摘要为空或过长，请缩小筛选范围。")));
+  handle(channels.reportCopy,(event,value:unknown)=>protect(event,async()=>copyLocalText(value,reportBodyLimit,"请先填写日报正文。")));
+  function reportStore(){
+    if(!database||m1Version<18)throw new WorkspaceFault("invalid","每日日报需要 v18 档案。");
+    return database;
+  }
+  handle(channels.reportDay,(event,date:unknown)=>invoke(event,()=>readReportDay(reportStore().protectionConnection(),date)));
+  handle(channels.reportList,(event,from:unknown,to:unknown)=>invoke(event,()=>listReportDays(reportStore().protectionConnection(),from,to)));
+  handle(channels.reportRecent,(event,date:unknown,type:unknown)=>invoke(event,()=>lastReportOfType(reportStore().protectionConnection(),date,type)));
+  handle(channels.reportStudentReferences,(event,date:unknown,id:unknown)=>invoke(event,()=>reportStudentReferences(reportStore().protectionConnection(),date,id)));
+  handle(channels.reportSave,(event,input:unknown)=>protect(event,async()=>reportStore().saveDailyReport(input)));
+  handle(channels.reportFacts,(event,date:unknown)=>protect(event,async()=>{
+    const store=reportStore();
+    if(!validReportDate(date))throw new WorkspaceFault("invalid","请选择有效的上海机构日期。");
+    if(!operations||!workLog||operationsPending.state().kind!=="empty")
+      throw new WorkspaceFault("recovery","请先核对待确认的教务事实，再读取日报来源。");
+    groupJournal.requireSettled();
+    const office=await officeArchive.list().catch(()=>null);
+    const grouped=operations.groupedAttendance();
+    const stores={m1:store.protectionConnection(),ops:operations.protectionConnection(),work:workLog.protectionConnection()};
+    return readReportFacts(stores,date,store.students(),grouped.view(mondayOf(date)),grouped.stats(date,date),office);
+  }));
   handle(channels.openOffice,(event,token:unknown,id:unknown)=>protect(event,async()=>{
     const path=await office.file(token,id);
     if(await shell.openPath(path))throw new WorkspaceFault("failed","无法打开生成的文件，请检查本机 Excel 或 WPS。");
@@ -1098,6 +1122,11 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     return true;
   }));
   window.on("close", event => { if (gate.busy) event.preventDefault(); });
+  window.webContents.on("will-prevent-unload",event=>{
+    const choice=dialog.showMessageBoxSync(window,{type:"warning",title:"日报尚未保存",
+      message:"仍有日报输入或保存结果待核对。确定退出工作台？",buttons:["返回日报","退出"],defaultId:0,cancelId:0,noLink:true});
+    if(choice===1)event.preventDefault();
+  });
 
   window.once("ready-to-show", () => window.show());
   await window.loadURL(page);

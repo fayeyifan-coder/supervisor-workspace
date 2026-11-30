@@ -59,10 +59,17 @@ const batch7Tables = [
   table("operations","attendance_group_visit_versions","日期到课修订","visit_id,revision,request_id,event,related_visit_id,snapshot_json,changed_at","history"),
   table("operations","attendance_reconciliation_versions","到课核对修订","student_id,scope_on,phase,revision,request_id,refs_json,decision_json,changed_at","history"),
 ];
+const reportTables=[
+  table("mvp","daily_report_settings","日报设置版本","revision,request_id,request_sha256,identity_json,items_json,saved_at","history"),
+  table("mvp","daily_report_revisions","每日日报历史","report_on,revision,request_id,request_sha256,state,template_kind,template_version,settings_revision,draft_json,body,origin,saved_at,confirmed_at","history"),
+];
 export const exportTablesFor = (version: number) =>
-  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : []), ...(version >= 17 ? batch7Tables : [])];
+  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : []), ...(version >= 17 ? batch7Tables : []), ...(version >= 18 ? reportTables : [])];
 
 export const columnLabels: Record<string, string> = {
+ report_on:"日报日期", template_kind:"模板类型", template_version:"格式版本", settings_revision:"本机设置修订",
+ identity_json:"本机汇报身份", items_json:"常用事项版本", draft_json:"编辑字段及逐项来源", body:"确认或保存的正文",
+ confirmed_at:"实际确认时间戳",
  week_start:"机构周起日", visit_on:"到课日期", slot:"到课分组", attendance_status:"实际到课状态", actual_study_seconds:"实际学习秒数",
  plan_state:"预计安排状态", effective_week:"生效周", roster_json:"固定名单", decision_json:"核对决定", refs_json:"核对原记录及修订",
  from_on:"复盘起日", to_on:"复盘止日", source_digest:"事实来源摘要", notes_json:"人工复盘字段", changed_on:"状态变化日期", lesson_id:"学习记录身份", attendance_id:"实际到课身份", prior_task_id:"引用未完成任务身份", details_json:"教学结构化明细",
