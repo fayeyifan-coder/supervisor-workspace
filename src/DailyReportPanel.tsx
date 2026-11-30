@@ -105,6 +105,7 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
     setTab("write");
   }
   function update(patch:Partial<ReportDraft>){
+    setNotice("");
     setEditor(current=>current&&({...current,draft:{...current.draft,...patch}}));
     if(patch.type&&editor&&patch.type!==editor.draft.type){recentSequence.current++;setRecent(undefined);setReadingRecent(false);}
     setDirty(true);

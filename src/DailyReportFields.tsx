@@ -115,14 +115,22 @@ export function ReportFields({date,value,settings,facts,onChange}:{date:string;v
         <button type="button" className="secondary" onClick={addSlot} disabled={slots.length>=16}>添加时间段</button></div></header>
       {slots.map((slot,index)=>{
         const setItems=(items:ReportItem[])=>updateSlot(slot.id,{items});
+        const order=value.type==="weekday"?slots:slots.filter(row=>row.half===slot.half);
+        const position=order.indexOf(slot);
+        const moveSlot=(delta:number)=>{
+          const adjacent=order[position+delta];
+          if(!adjacent)return;
+          const other=slots.indexOf(adjacent),next=[...slots];
+          [next[index],next[other]]=[next[other],next[index]];
+          onChange({slots:next});
+        };
         return <div className="report-time-slot" key={slot.id}>
           <div className="report-slot-header">
             <label>时间段 {index+1}<input value={slot.time} maxLength={32} placeholder="如 9:00-12:00"
               onChange={event=>updateSlot(slot.id,{time:event.target.value})}/></label>
             {value.type!=="weekday"&&<label>半日<select value={slot.half} onChange={event=>updateSlot(slot.id,{half:event.target.value as ReportSlot["half"]})}>
               <option value="am">上午</option><option value="pm">下午</option></select></label>}
-            <div className="report-actions"><OrderButtons label={"时间段 "+(index+1)} index={index} length={slots.length}
-              move={delta=>onChange({slots:moveReportRow(slots,index,delta)})}/>
+            <div className="report-actions"><OrderButtons label={"时间段 "+(index+1)} index={position} length={order.length} move={moveSlot}/>
               <button type="button" className="secondary" aria-label={"删除时间段 "+(index+1)} onClick={()=>{
                 if(slot.items.length&&!window.confirm("删除该时段及其中的事项？"))return;
                 onChange({slots:slots.filter(row=>row.id!==slot.id)});

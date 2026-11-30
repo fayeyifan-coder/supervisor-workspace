@@ -30,7 +30,8 @@ function main(expression) { return new Promise((resolve, reject) => {
   ws.addEventListener('message', listener);
   ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
 }); }
-const ui = code => main(W + '.webContents.executeJavaScript(' + JSON.stringify(code) + ')');
+const ui = code => main(W + '.webContents.executeJavaScript(' + JSON.stringify(code) + ')')
+  .catch(error => { throw Error('Renderer acceptance expression failed: ' + code, { cause: error }); });
 const api = (name, ...args) => ui('window.supervisorWorkspace[' + JSON.stringify(name) + '](...' + JSON.stringify(args) + ')');
 const ok = reply => { assert(reply.ok, JSON.stringify(reply)); return reply.value; };
 async function launch() {

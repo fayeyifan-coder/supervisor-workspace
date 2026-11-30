@@ -45,6 +45,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
   })()`);
  }
  const tab=name=>click(name,".report-tabs button");
+ const press=label=>ui('document.querySelector('+JSON.stringify('[aria-label="'+label+'"]')+').click();true');
  const entry=(date)=>okResult("reportDay",date);
  const okResult=async(name,...args)=>ok(await api(name,...args));
  const preview=()=>ui('document.querySelector(".report-preview pre")?.textContent');
@@ -70,7 +71,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  assert.equal(await ui('document.querySelectorAll(".report-time-slot").length'),3);
  await click("添加时间段",".report-editor button");
  assert.equal(await ui('document.querySelectorAll(".report-time-slot").length'),4);
- await ui('document.querySelector("[aria-label=\"删除时间段 4\"]").click();true');
+ await press("删除时间段 4");
  assert.equal(await ui('document.querySelectorAll(".report-time-slot").length'),3);
  await disclosure("插入事实、句式和常用事项");
  await wait(()=>ui('document.querySelector(".report-references").innerText.includes("合成当日分式学习")'),"facts read");
@@ -81,10 +82,10 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  assert.equal(await ui('Array.from(document.querySelectorAll(".report-save-actions button")).find(b=>b.textContent==="确认留档").disabled'),true);
  await click("核对并纳入正文",".report-items button");
  assert.match(await preview(),/2\.合成归档核对工作/);
- await ui('document.querySelector("[aria-label=\"事项 2上移\"]").click();true');
+ await press("事项 2上移");
  assert.match(await preview(),/1\.合成归档核对工作/);
  assert.match(await preview(),/2\.合成日报甲.*部分完成/);
- await ui('document.querySelector("[aria-label=\"时间段 2上移\"]").click();true');
+ await press("时间段 2上移");
  assert((await preview()).indexOf("⏰13:00-15:00")<(await preview()).indexOf("⏰9:00-12:00"));
  await click("今日到课",".workspace-primary button");
  assert.equal(await ui("window.profileSwitchReady(false)"),false);
@@ -139,11 +140,18 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  assert.doesNotMatch(await preview(),/合成当日分式学习/);
  await click("核对并纳入正文",".report-items button");
  assert.match(await preview(),/合成当日分式学习/);
+ await ui('[...document.querySelectorAll(".report-references select[multiple] option")].forEach(option=>option.selected=true);'+
+  'document.querySelector(".report-references select[multiple]").dispatchEvent(new Event("change",{bubbles:true}));true');
+ await set('section[aria-label="学生句式及历史参考"] input',"合成分式");
+ await click("插入学生句式",".report-references button");
+ assert.equal(await ui('[...document.querySelectorAll(".report-items textarea")].filter(row=>row.value.includes("讲解合成分式错题")).length'),2);
+ assert.doesNotMatch(await preview(),/讲解合成分式错题/);
  await click("保存草稿",".report-save-actions button");
  await wait(async()=> (await entry(sunday)).history.length===1,"historical reference draft");
  await click("粘贴导入日报",".report-preview button");
- const pasted="  合成导入旧日报\n\n原样正文：⏰\n";
- await set(".report-preview textarea",pasted);
+ const pasted="  合成导入旧日报\r\n\r\n原样正文：⏰\r\n";
+ await ui('(()=>{const data=new DataTransfer();data.setData("text/plain",'+JSON.stringify(pasted)+');'+
+  'document.querySelector(".report-preview textarea").dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));return true;})()');
  await click("确认留档",".report-save-actions button");
  await wait(async()=> (await entry(sunday)).history[0]?.origin==="pasted","imported confirmation");
  assert.equal((await entry(sunday)).history[0].body,pasted);
@@ -161,7 +169,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
 
  await main(E+".dialog.showOpenDialog=async()=>({canceled:false,filePaths:["+JSON.stringify(output)+"]});true");
  const backup=await okResult("exportProtection");
- const backupPath=join(backup.location,"workspace.swbackup");
+ const backupPath=backup.location;
  const backupBytes=await readFile(backupPath);
  assert.equal(validateProtection(backupBytes).summary.m1Version,18);
  await main(E+".dialog.showOpenDialog=async()=>({canceled:false,filePaths:["+JSON.stringify(backupPath)+"]});true");
