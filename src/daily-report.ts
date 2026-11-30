@@ -6,6 +6,7 @@ import {blankReportIdentity,reportBodyLimit,reportCategories,reportSourceLabels,
   type ReportRef,type ReportRevision,type ReportSave,type ReportSettings,type ReportSlot,type ReportTemplateItem,type ReportType} from "./daily-report-model";
 import {planObject} from "./study-plans";
 import {WorkspaceFault} from "./workspace-fault";
+import {isPersonalShift,punchKeys,type PersonalShift,type PunchKey} from "./personal-work-model";
 
 const invalid=(message:string):never=>{throw new WorkspaceFault("invalid",message);};
 const conflict=(message:string):never=>{throw new WorkspaceFault("conflict",message);};
@@ -79,6 +80,16 @@ function sourceStudents(draft:ReportDraft):string[]{
   return [...new Set([...draft.attendanceRefs,...draft.slots.flatMap(slot=>slot.items.flatMap(item=>item.ref?[item.ref]:[]))]
     .flatMap(item=>item.studentIds))];
 }
+function verifyReportPunchRefs(db:DatabaseSync,draft:ReportDraft,date:string,enabled:boolean):void{
+  const refs=draft.slots.flatMap(slot=>slot.items.flatMap(item=>item.ref?.kind==="punch"?[item.ref]:[]));
+  for(const ref of refs){
+    const [on,key,...extra]=ref.id.split("/");
+    if(!enabled||on!==date||extra.length||!punchKeys.includes(key as PunchKey)||ref.studentIds.length||
+      !/^[1-9]\d*$/.test(ref.revision)||!Number.isSafeInteger(Number(ref.revision))||
+      !db.prepare("SELECT 1 FROM personal_punch_revisions WHERE punch_on=? AND punch_key=? AND revision=? AND actual_at IS NOT NULL")
+        .get(date,key,Number(ref.revision)))invalid("关联的个人打卡确认不存在，请重新选择日报事项。");
+  }
+}
 function numbers(value:unknown):ReportNumbers{
   const x=planObject(value);
   return {expected:line(x.expected,20),actual:line(x.actual,20),rate:line(x.rate,20)};
@@ -108,7 +119,8 @@ function reportDraft(value:unknown):ReportDraft{
     attendanceRefs:unique(list(x.attendanceRefs,320).map(ref),reportReferenceKey),todayLessons:line(x.todayLessons,30),
     monthLessons:line(x.monthLessons,30),summary:text(x.summary,5000),plan:text(x.plan,5000),nextWeek:bool(x.nextWeek),
     ...(x.branchRate===undefined?{}:{branchRate:line(x.branchRate,20)}),
-    ...(x.branchLessonTotal===undefined?{}:{branchLessonTotal:line(x.branchLessonTotal,30)})};
+    ...(x.branchLessonTotal===undefined?{}:{branchLessonTotal:line(x.branchLessonTotal,30)}),
+    ...(x.shiftPreset===undefined?{}:{shiftPreset:known(x.shiftPreset,["rest","early","late","weekend"] as PersonalShift[])})};
   if(Buffer.byteLength(JSON.stringify(result))>128*1024)return invalid("日报内容或来源过多，请减少未使用的条目。");
   return result;
 }
@@ -221,7 +233,7 @@ function verifyLibraryLinks(db:DatabaseSync,rows:ReportTemplateItem[],hasReferen
 }
 export function writeReport(db:DatabaseSync,raw:unknown,now=Date.now()):ReportRevision|ReportSettings|ReportReference{
   const input=change(raw),sha=digest(input);
-  const extended=Number(db.prepare("PRAGMA user_version").get()?.user_version)>=19;
+  const schema=Number(db.prepare("PRAGMA user_version").get()?.user_version),extended=schema>=19;
   if(input.kind==="reference"){
     if(!extended)return invalid("交接参考需要 v19 档案。");
     const replay=db.prepare("SELECT * FROM daily_report_references WHERE id=?").get(input.requestId);
@@ -248,6 +260,8 @@ export function writeReport(db:DatabaseSync,raw:unknown,now=Date.now()):ReportRe
     return {revision,identity:input.identity,items:input.items,...(input.combinations?{combinations:input.combinations}:{})};
   }
   if(!extended&&input.draft.templateVersion>1)return invalid("校区日报需要 v19 档案。");
+  if(schema<20&&(isPersonalShift(input.draft.shiftPreset)||input.draft.slots.some(slot=>slot.items.some(item=>item.ref?.kind==="punch"))))
+    return invalid("班次与打卡引用需要 v20 档案。");
   const replay=db.prepare("SELECT * FROM daily_report_revisions WHERE request_id=?").get(input.requestId);
   if(replay){
     if(replay.request_sha256!==sha)return conflict("已有同编号的不同日报请求。");
@@ -264,6 +278,7 @@ export function writeReport(db:DatabaseSync,raw:unknown,now=Date.now()):ReportRe
     return invalid("请补全本次汇报身份，再确认留档。");
   const student=db.prepare("SELECT 1 FROM students WHERE id=?");
   if(sourceStudents(input.draft).some(id=>!student.get(id)))return invalid("日报来源存在不属于当前档案的学生。");
+  verifyReportPunchRefs(db,input.draft,input.date,schema>=20);
   const revision=current+1,confirmedAt=input.state==="confirmed"?now:null;
   db.prepare("INSERT INTO daily_report_revisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").run(input.date,revision,input.requestId,sha,
     input.state,reportStorageType(input.draft.type),input.draft.templateVersion,settings,JSON.stringify(input.draft),input.body,input.origin,now,confirmedAt);
@@ -275,7 +290,7 @@ export function verifyReportStructure(db:DatabaseSync):void{
   let settings=0;
   const timestamp=(value:unknown)=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0&&Number.isFinite(new Date(value).getTime());
   try{
-    const extended=Number(db.prepare("PRAGMA user_version").get()?.user_version)>=19;
+    const schema=Number(db.prepare("PRAGMA user_version").get()?.user_version),extended=schema>=19;
     if(extended)for(const row of db.prepare("SELECT * FROM daily_report_references").iterate()){
       const item=referenceRow(row),input=change({...item,kind:"reference",requestId:item.id,expectedRevision:0});
       if(!timestamp(item.savedAt)||digest(input)!==row.request_sha256)malformed();
@@ -293,6 +308,7 @@ export function verifyReportStructure(db:DatabaseSync):void{
       if(r.date!==date){date=r.date;number=0;}
       const input=change({kind:"report",requestId:row.request_id,expectedRevision:number,date:r.date,state:r.state,draft:r.draft,body:r.body,origin:r.origin});
       const d=r.draft;
+      verifyReportPunchRefs(db,d,r.date,schema>=20);
       if(r.revision!==++number||digest(input)!==row.request_sha256||!timestamp(r.savedAt)||(r.state==="confirmed"&&r.confirmedAt!==r.savedAt)||
         reportStorageType(d.type)!==row.template_kind||d.templateVersion!==row.template_version||(d.settingsRevision||null)!==row.settings_revision||
         JSON.stringify((input as Extract<ReportSave,{kind:"report"}>).draft)!==row.draft_json||

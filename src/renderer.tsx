@@ -519,10 +519,10 @@ function App() {
     {studentRecordVersion>=16&&students&&<div hidden={page!=="teaching-office"}><TeachingOfficePanel api={api} students={students}
       requestedSection={officeSection}/></div>}
     {studentRecordVersion>=17&&students&&<div className="schedule-page" hidden={page!=="sop"||Boolean(learning)}>
-      <SopPanel api={api} visible={page==="sop"&&!learning} onNavigate={followSopLink}/>
+      <SopPanel api={api} visible={page==="sop"&&!learning} onNavigate={followSopLink} personalEnabled={studentRecordVersion>=20}/>
     </div>}
     {studentRecordVersion>=19&&students&&<div hidden={page!=="daily-report"||Boolean(learning)}>
-      <DailyReportPanel api={api} students={students} visible={page==="daily-report"&&!learning}/>
+      <DailyReportPanel api={api} students={students} visible={page==="daily-report"&&!learning} personalEnabled={studentRecordVersion>=20}/>
     </div>}
     {planImportOpen&&students&&<StudyPlanImportPanel api={api} students={students} onClose={()=>setPlanImportOpen(false)}
       onSaved={()=>setPlanRefresh(value=>value+1)} />}

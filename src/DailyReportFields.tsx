@@ -2,10 +2,12 @@ import {useState} from "react";
 import type {Student,WorkspaceApi} from "./contracts";
 import {genericReportTasks,newReportDraft,newReportSlot,reportCategories,reportSourceLabels,reportTypes,weekdayPresetTimes,
   reportLayoutVersion,reportItemCategory,reportSummaryDraft,reusableReportItems,type ReportCandidate,type ReportCombination,
+  reportShiftSlots,reportTimeBounds,splitReportSlot,mergeReportSlots,
   type ReportDraft,type ReportFacts,type ReportIdentity,type ReportItem,type ReportSettings,type ReportSlot,type ReportStatistics,
   type ReportTemplateItem,type ReportType} from "./daily-report-model";
 import {weekday} from "./schedule-calendar";
 import {groupByGrade} from "./grade-groups";
+import {personalShiftLabels,type PersonalShift} from "./personal-work-model";
 
 const identityFields={campus:"校区",role:"岗位",teacher:"负责老师"} as const;
 const statFields={am:"上午",pm:"下午",day:"全天"} as const;
@@ -122,8 +124,9 @@ export function ReportAttendanceFields({value,stats,onChange}:{value:ReportDraft
       <label>当月总课消<input maxLength={30} value={value.monthLessons} onChange={event=>onChange({monthLessons:event.target.value})}/></label></div>
   </details>;
 }
-export function ReportFields({date,value,settings,facts,onChange,onSaveCombination}:{date:string;value:ReportDraft;settings:ReportSettings;
-  facts?:ReportFacts;onChange:(patch:Partial<ReportDraft>)=>void;onSaveCombination:(slot:ReportSlot)=>void}){
+export function ReportFields({date,value,settings,facts,personalShift,onChange,onSaveCombination}:{date:string;value:ReportDraft;settings:ReportSettings;
+  facts?:ReportFacts;personalShift?:PersonalShift;onChange:(patch:Partial<ReportDraft>)=>void;onSaveCombination:(slot:ReportSlot)=>void}){
+  const [split,setSplit]=useState<{slotId:string;cut:string}>(),[segmentNotice,setSegmentNotice]=useState("");
   const needsIdentity=Object.values(value.identity).some(value=>!value.trim());
   const slots=value.slots;
   const updateSlot=(id:string,patch:Partial<ReportSlot>)=>onChange({slots:slots.map(row=>row.id===id?{...row,...patch}:row)});
@@ -135,10 +138,30 @@ export function ReportFields({date,value,settings,facts,onChange,onSaveCombinati
   };
   const switchType=(type:ReportType)=>{
     const hasUserData=slots.some(slot=>slot.items.length||slot.heads?.expected||slot.heads?.actual);
-    const old= newReportDraft(date,settings,value.type).slots;
+    const old= newReportDraft(date,settings,value.type,value.shiftPreset).slots;
     const stillDefault=old.length===slots.length&&slots.every((slot,i)=>slot.time===old[i].time&&slot.half===old[i].half);
-    onChange({type,templateVersion:reportLayoutVersion(type),...(!hasUserData&&stillDefault?{slots:newReportDraft(date,settings,type).slots}:{})});
+    onChange({type,templateVersion:reportLayoutVersion(type),...(!hasUserData&&stillDefault?{slots:newReportDraft(date,settings,type,value.shiftPreset).slots}:{})});
   };
+  const hasHeads=(slot:ReportSlot)=>Boolean(slot.heads?.expected||slot.heads?.actual);
+  function applyPersonalShift(shift:PersonalShift){
+    const proposed=reportShiftSlots(shift),baseline=newReportDraft(date,settings,value.type,value.shiftPreset).slots;
+    const untouched=slots.every((slot,i)=>!slot.items.length&&!hasHeads(slot)&&(!slot.time||slot.time===baseline[i]?.time))&&
+      slots.length<=Math.max(1,baseline.length);
+    if(untouched){
+      onChange({shiftPreset:shift,slots:proposed});setSegmentNotice("已应用班次时段预设。");return;
+    }
+    const additions=proposed.filter(slot=>{
+      const next=reportTimeBounds(slot.time)!;
+      return !slots.some(existing=>{
+        const bounds=reportTimeBounds(existing.time);
+        return bounds?bounds[0]<next[1]&&next[0]<bounds[1]:existing.time===slot.time;
+      });
+    });
+    if(slots.length+additions.length>16){setSegmentNotice("时段过多，请保留需要的时段后重试。");return;}
+    if(!window.confirm("保留现有时段和正文，补入不重叠的新预设时段？"))return;
+    onChange({shiftPreset:shift,slots:[...slots,...additions.map(slot=>({...slot,id:crypto.randomUUID()}))]});
+    setSegmentNotice(additions.length?"已保留原时段并补入新预设。":"已保留当前时段和正文。");
+  }
   const summaryDraft=reportSummaryDraft(slots);
   const nextWeekAvailable=value.type==="branch"||weekday(date)===0;
   return <>
@@ -148,6 +171,16 @@ export function ReportFields({date,value,settings,facts,onChange,onSaveCombinati
       <label>月份周次<input maxLength={50} value={value.monthWeek} onChange={event=>onChange({monthWeek:event.target.value})}/></label>
       <label>带生人数<input maxLength={20} inputMode="numeric" value={value.studentCount} onChange={event=>onChange({studentCount:event.target.value})}/></label>
     </div>
+    {personalShift!==undefined&&<div className="report-fields report-shift-row">
+      <p className="muted">当天个人班次：{personalShiftLabels[personalShift]}</p>
+      <label>班次预设<select value={value.shiftPreset??""} onChange={event=>{
+        if(event.target.value)applyPersonalShift(event.target.value as PersonalShift);
+      }}>
+        <option value="">自定时段</option>
+        {Object.entries(personalShiftLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+      </select></label>
+      {value.shiftPreset!==personalShift&&<button type="button" className="secondary" onClick={()=>applyPersonalShift(personalShift)}>采用当天班次</button>}
+    </div>}
     {facts&&<p className="report-inline-note">正常跟进 {facts.activeStudents} 人
       <button type="button" className="secondary" onClick={()=>onChange({studentCount:String(facts.activeStudents)})}>采用人数建议</button></p>}
     <details className="report-section" open={needsIdentity||undefined}>
@@ -158,8 +191,9 @@ export function ReportFields({date,value,settings,facts,onChange,onSaveCombinati
     </details>
     <section className="report-section" aria-label="工作内容">
       <header className="report-heading"><h3>工作内容</h3><div className="report-actions">
-        {value.type==="weekday"&&<button type="button" className="secondary" onClick={usePreset} disabled={slots.length>13}>加入周内时段预设</button>}
+        {value.type==="weekday"&&personalShift===undefined&&<button type="button" className="secondary" onClick={usePreset} disabled={slots.length>13}>加入周内时段预设</button>}
         <button type="button" className="secondary" onClick={addSlot} disabled={slots.length>=16}>添加时间段</button></div></header>
+      {segmentNotice&&<p role="status" className="muted">{segmentNotice}</p>}
       {slots.map((slot,index)=>{
         const setItems=(items:ReportItem[])=>updateSlot(slot.id,{items});
         const hasHalf=value.type!=="weekday"&&value.type!=="branch";
@@ -172,6 +206,7 @@ export function ReportFields({date,value,settings,facts,onChange,onSaveCombinati
           [next[index],next[other]]=[next[other],next[index]];
           onChange({slots:next});
         };
+        const next=slots[index+1],merge=next&&(!hasHalf||slot.half===next.half)?mergeReportSlots(slot,next):null;
         return <div className="report-time-slot" key={slot.id}>
           <div className="report-slot-header">
             <label>时间段 {index+1}<input value={slot.time} maxLength={32} placeholder="如 9:00-12:00"
@@ -184,6 +219,26 @@ export function ReportFields({date,value,settings,facts,onChange,onSaveCombinati
                 onChange({slots:slots.filter(row=>row.id!==slot.id)});
               }}>删除时间段</button></div>
           </div>
+          <div className="report-actions report-segment-actions">
+            <button type="button" className="secondary" disabled={!reportTimeBounds(slot.time)||slots.length>=16}
+              onClick={()=>{setSplit({slotId:slot.id,cut:""});setSegmentNotice("");}}>拆分时段</button>
+            {merge&&<button type="button" className="secondary" onClick={()=>{
+              if((hasHeads(slot)||hasHeads(next))&&!window.confirm("合并需要重新核对人数。两段原人数将留空，请先抄录后继续。"))return;
+              onChange({slots:[...slots.slice(0,index),merge,...slots.slice(index+2)]});
+              setSplit(undefined);setSegmentNotice("已合并相邻时段，原有事项按顺序保留。");
+            }}>与下一段合并</button>}
+          </div>
+          {split?.slotId===slot.id&&<div className="report-fields report-segment-actions">
+            <label>拆分点<input type="time" value={split.cut} onChange={e=>setSplit({...split,cut:e.target.value})}/></label>
+            <button type="button" className="secondary" onClick={()=>{
+              const parts=splitReportSlot(slot,split.cut,crypto.randomUUID());
+              if(!parts){setSegmentNotice("拆分点须在时段开始与结束之间。");return;}
+              if(hasHeads(slot)&&!window.confirm("拆分需要重新核对人数。原人数将留空，请先抄录后继续。"))return;
+              onChange({slots:[...slots.slice(0,index),...parts,...slots.slice(index+1)]});setSplit(undefined);
+              setSegmentNotice("已拆分时段，原有事项保留在前一段。");
+            }}>确认拆分</button>
+            <button type="button" className="secondary" onClick={()=>setSplit(undefined)}>取消拆分</button>
+          </div>}
           {value.type==="branch"&&<div className="report-fields report-slot-heads">
             {(["expected","actual"] as const).map(field=><label key={field}>{labels[field]}
               <input inputMode="numeric" maxLength={20} aria-label={"时段 "+(index+1)+" "+labels[field]} value={slot.heads?.[field]??""}

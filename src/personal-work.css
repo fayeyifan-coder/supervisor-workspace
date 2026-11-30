@@ -1,0 +1,22 @@
+.personal-work { border: 1px solid var(--line); border-radius: 7px; background: var(--paper); padding: 14px; margin: 0 0 18px; }
+.personal-work-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px; }
+.personal-work-heading h2 { margin: 0 0 2px; }
+.personal-work-count { color: var(--quiet); font-size: 13px; white-space: nowrap; }
+.personal-work-count strong { font-size: 17px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.personal-punches { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; list-style: none; padding: 0; margin: 12px 0 8px; }
+.personal-punches > li { border: 1px solid var(--line); border-radius: 5px; padding: 8px; }
+.personal-punches > li[data-due] { border-color: #b58743; background: #fcf6e9; }
+.personal-punch-state { display: block; font-size: 12px; color: var(--quiet); }
+.personal-punches > li[data-due] .personal-punch-state { color: #7e4a0b; font-weight: 650; }
+.personal-punches .schedule-buttons { margin: 5px 0; }
+.personal-punches button { min-height: 29px; padding: 3px 6px; font-size: 12px; }
+.personal-punches details { font-size: 12px; margin-top: 4px; }
+.personal-punches ol { padding-left: 17px; margin: 4px 0; }
+.personal-shift-actions { margin-top: 8px; }
+.personal-shift-editor { margin-top: 9px; }
+.personal-shift-editor fieldset { border: 1px solid var(--line); border-radius: 5px; }
+.personal-shift-editor legend { font-weight: 650; }
+.personal-shift-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(85px,1fr)); gap: 8px; margin: 6px 0; }
+.personal-work-check { display: flex; align-items: center; gap: 5px; }
+.personal-work-check input { min-height: auto; width: auto; margin: 0; }
+@media (max-width: 850px) { .personal-punches { grid-template-columns: repeat(2,minmax(0,1fr)); } }

@@ -64,10 +64,16 @@ const reportTables=[
   table("mvp","daily_report_revisions","每日日报历史","report_on,revision,request_id,request_sha256,state,template_kind,template_version,settings_revision,draft_json,body,origin,saved_at,confirmed_at","history"),
 ];
 const reportReferenceTable=table("mvp","daily_report_references","参考日报原文","id,reference_on,reference_kind,title,body,saved_at,request_sha256","history");
+const personalWorkTables=[
+  table("mvp","personal_shift_revisions","个人班次修订","scope,revision,effective_on,request_id,request_sha256,config_json,registered_at","history"),
+  table("mvp","personal_punch_revisions","个人打卡历史","punch_on,punch_key,revision,request_id,request_sha256,mode,planned_at,actual_at,registered_at","history"),
+];
 export const exportTablesFor = (version: number) =>
-  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : []), ...(version >= 17 ? batch7Tables : []), ...(version >= 18 ? reportTables : []), ...(version >= 19 ? [reportReferenceTable] : [])];
+  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : []), ...(version >= 17 ? batch7Tables : []), ...(version >= 18 ? reportTables : []), ...(version >= 19 ? [reportReferenceTable] : []), ...(version >= 20 ? personalWorkTables : [])];
 
 export const columnLabels: Record<string, string> = {
+ punch_on:"个人打卡日期", punch_key:"打卡事项", planned_at:"原计划时间戳", actual_at:"实际时间戳", registered_at:"登记时间戳",
+ config_json:"班次设置修订", scope:"配置范围（空值代表每周）",
  reference_on:"参考日报日期", reference_kind:"参考资料来源类别",
  report_on:"日报日期", template_kind:"模板类型", template_version:"格式版本", settings_revision:"本机设置修订",
  identity_json:"本机汇报身份", items_json:"常用事项版本", draft_json:"编辑字段及逐项来源", body:"确认或保存的正文",

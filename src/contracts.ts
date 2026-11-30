@@ -20,6 +20,7 @@ export const channels = {
   reportDay:"report:day", reportList:"report:list", reportFacts:"report:facts", reportRecent:"report:recent",
   reportStudentReferences:"report:student-references", reportSave:"report:save", reportCopy:"report:copy",
   reportReferenceList:"report:reference-list",reportReferenceRead:"report:reference-read",
+  personalDay:"personal-work:day",personalChange:"personal-work:change",
   prepareOffice: "b6:prepare-office", generateOffice: "b6:generate-office", openOffice: "b6:open-office",
   studentRecordVersion: "mvp:student-record-version",
   studentRecords: "mvp:student-records",
@@ -298,6 +299,8 @@ export interface WorkspaceApi {
   reportStudentReferences(date:string,studentId:string):Promise<Result<import("./daily-report-model").ReportCandidate[]>>;
   reportReferenceList(from:string,to:string):Promise<Result<Omit<import("./daily-report-model").ReportReference,"body">[]>>;
   reportReferenceRead(id:string):Promise<Result<import("./daily-report-model").ReportReference>>;
+  personalDay(date:string):Promise<Result<import("./personal-work-model").PersonalDay>>;
+  personalChange(input:import("./personal-work-model").PersonalChange):Promise<Result<null>>;
   reportSave(input:import("./daily-report-model").ReportSave):Promise<Result<import("./daily-report-model").ReportSettings|import("./daily-report-model").ReportRevision|import("./daily-report-model").ReportReference>>;
   reportCopy(text:string):Promise<Result<null>>;
   openOffice(token:string, id:string):Promise<Result<null>>;

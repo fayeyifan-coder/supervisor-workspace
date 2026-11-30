@@ -8,6 +8,8 @@ import type { SopSource } from "./sop-model";
 import {readReportDay,listReportDays,lastReportOfType,reportStudentReferences,listReportReferences,readReportReference} from "./daily-report";
 import {readReportFacts,recentReportLearning} from "./daily-report-sources";
 import {reportBodyLimit,validReportDate} from "./daily-report-model";
+import {personalShiftFor,readPersonalDay} from "./personal-work";
+import {punchLabels} from "./personal-work-model";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { channels, type Failure, type Result, type WorkspaceInfo } from "./contracts";
 import { failure as workspaceFailure, latestM1Version, WorkspaceDatabase, WorkspaceFault, type M1Version } from "./database";
@@ -891,7 +893,16 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     if(!database||m1Version<18)throw new WorkspaceFault("invalid","每日日报需要 v18 档案。");
     return database;
   }
-  handle(channels.reportDay,(event,date:unknown)=>invoke(event,()=>readReportDay(reportStore().protectionConnection(),date)));
+  function personalStore(){
+    if(!database||m1Version<20)throw new WorkspaceFault("invalid","个人班次与打卡需要 v20 档案。");
+    return database;
+  }
+  handle(channels.personalDay,(event,date:unknown)=>invoke(event,()=>readPersonalDay(personalStore().protectionConnection(),date)));
+  handle(channels.personalChange,(event,input:unknown)=>protect(event,async()=>personalStore().savePersonalWork(input)));
+  handle(channels.reportDay,(event,date:unknown)=>invoke(event,()=>{
+    const connection=reportStore().protectionConnection(),result=readReportDay(connection,date);
+    return m1Version>=20?{...result,shift:personalShiftFor(connection,date as string).shift}:result;
+  }));
   handle(channels.reportList,(event,from:unknown,to:unknown)=>invoke(event,()=>listReportDays(reportStore().protectionConnection(),from,to)));
   handle(channels.reportRecent,(event,date:unknown,type:unknown)=>invoke(event,()=>lastReportOfType(reportStore().protectionConnection(),date,type)));
   handle(channels.reportStudentReferences,(event,date:unknown,id:unknown)=>invoke(event,()=>{
@@ -914,7 +925,15 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     const office=await officeArchive.list().catch(()=>null);
     const grouped=operations.groupedAttendance();
     const stores={m1:store.protectionConnection(),ops:operations.protectionConnection(),work:workLog.protectionConnection()};
-    return readReportFacts(stores,date,store.students(),grouped.view(mondayOf(date)),grouped.stats(date,date),office);
+    const facts=readReportFacts(stores,date,store.students(),grouped.view(mondayOf(date)),grouped.stats(date,date),office);
+    if(m1Version>=20)for(const slot of readPersonalDay(stores.m1,date).slots){
+      const current=slot.history[0];
+      if(current?.actualAt==null)continue;
+      facts.candidates.push({ref:{kind:"punch",id:date+"/"+slot.key,revision:String(current.revision),studentIds:[]},
+        status:current.mode==="backfill"?"补记已确认":"个人打卡已确认",
+        text:"个人打卡："+punchLabels[slot.key]+" "+shanghaiParts(current.actualAt).time,category:"日常事务"});
+    }
+    return facts;
   }));
   handle(channels.openOffice,(event,token:unknown,id:unknown)=>protect(event,async()=>{
     const path=await office.file(token,id);
@@ -1132,8 +1151,8 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   }));
   window.on("close", event => { if (gate.busy) event.preventDefault(); });
   window.webContents.on("will-prevent-unload",event=>{
-    const choice=dialog.showMessageBoxSync(window,{type:"warning",title:"日报尚未保存",
-      message:"仍有日报输入或保存结果待核对。确定退出工作台？",buttons:["返回日报","退出"],defaultId:0,cancelId:0,noLink:true});
+    const choice=dialog.showMessageBoxSync(window,{type:"warning",title:"尚有未保存输入",
+      message:"仍有输入或保存结果待核对。确定退出工作台？",buttons:["返回工作台","退出"],defaultId:0,cancelId:0,noLink:true});
     if(choice===1)event.preventDefault();
   });
 

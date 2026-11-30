@@ -6,6 +6,7 @@ import {
   type SopChange,type SopDefinition,type SopDraft,type SopLink,type SopMetric,type SopSummaryText,type SopTaskInput,
   type SopTemplateTask,type SopWeek,
 } from "./sop-model";
+import {PersonalWorkPanel} from "./PersonalWorkPanel";
 import "./sop.css";
 
 type Editor = {id:string; revision:number; input:SopTaskInput; fixedMetrics:boolean};
@@ -87,7 +88,7 @@ function SummaryComparison({current,latest,onApply,onCancel}:{
   </section>;
 }
 
-export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:boolean;onNavigate:(target:SopLink)=>void}){
+export function SopPanel({api,visible,onNavigate,personalEnabled=false}:{api:WorkspaceApi;visible:boolean;onNavigate:(target:SopLink)=>void;personalEnabled?:boolean}){
   const [week,setWeek]=useState(()=>mondayOf(today())),[selectedDay,setDay]=useState(today);
   const [section,setSection]=useState<"daily"|"template"|"summary">("daily");
   const [view,setView]=useState<SopWeek>(),[refresh,setRefresh]=useState(0);
@@ -96,6 +97,7 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
   const [comparison,setComparison]=useState<SopDraft>();
   const [pending,setPending]=useState<SopChange>(),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
   const gate=useRef(false);
+  const [personalActivity,setPersonalActivity]=useState({dirty:false,busy:false});
   const page=view?.week===week?view:undefined;
   const dates=sopWeekDates(week), dayIndex=dates.indexOf(selectedDay);
   const daily=page?.tasks.filter(row=>row.scheduledOn===selectedDay)??[];
@@ -112,8 +114,8 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
     return()=>{current=false;};
   },[api,visible,week,refresh]);
   function changeWeek(date:string){
-    if(!date||pending||busy)return;
-    if(draftDirty&&!window.confirm("切换机构周会放弃当前未保存的输入。确定切换？"))return;
+    if(!date||pending||busy||personalActivity.busy)return;
+    if((draftDirty||personalActivity.dirty)&&!window.confirm("切换机构周会放弃当前未保存的输入。确定切换？"))return;
     setTask(undefined);setTemplate(undefined);setTemplateID("");setSummary(undefined);setComparison(undefined);
     setWeek(mondayOf(date));setDay(date);setNotice("");
   }
@@ -171,7 +173,7 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
   function patchTask(patch:Partial<SopTaskInput>){
     setTask(old=>old&&({...old,input:{...old.input,...patch}}));
   }
-  const lock=busy||Boolean(pending);
+  const lock=busy||Boolean(pending)||personalActivity.busy;
   const templateRows=(template?.tasks??page?.template.tasks??[]).filter(row=>row.day===dayIndex);
   const currentSummary=page?.summaries[0];
   const supplement=page?.enabled&&page.templateRevision===null&&week>=mondayOf(today())&&page.applicableTemplate.count>0
@@ -201,7 +203,13 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
     </div>
     {section!=="summary"&&<div className="sop-weekdays" aria-label="星期导航">{dates.map((date,i)=>
       <button key={date} type="button" className="secondary" disabled={lock} aria-pressed={selectedDay===date}
-        onClick={()=>{setDay(date);setTemplateID("");}}>{sopDays[i]} <small>{date.slice(5)}</small></button>)}</div>}
+        onClick={()=>{
+          if(date!==selectedDay&&personalActivity.dirty&&!window.confirm("切换日期会放弃未保存的个人班次或补记输入。继续？"))return;
+          setDay(date);setTemplateID("");
+        }}>{sopDays[i]} <small>{date.slice(5)}</small></button>)}</div>}
+    {personalEnabled&&<div hidden={section!=="daily"}>
+      <PersonalWorkPanel key={selectedDay} api={api} date={selectedDay} visible={visible&&section==="daily"} onActivity={setPersonalActivity}/>
+    </div>}
     {notice&&<p className="notice" role="status">{notice}</p>}
     {pending&&<div className="sop-actions"><p>保存结果待确认。可使用同一请求重试。</p>
       <button type="button" disabled={busy} onClick={()=>submit(pending)}>重试同一保存</button></div>}

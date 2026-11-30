@@ -16,12 +16,13 @@ import { sopSchema, sopTables, sopIndexes, verifySopStructure } from "./sop-sche
 import { readSopDraft, writeSop } from "./sop";
 import type { SopSource } from "./sop-model";
 import {reportSchema,reportTables,reportIndexes,reportReferenceSchema} from "./daily-report-schema";
+import {personalWorkSchema,personalWorkIndexes,personalWorkTables,verifyPersonalWork,writePersonalWork} from "./personal-work";
 import {verifyReportStructure,writeReport} from "./daily-report";
 export { WorkspaceFault } from "./workspace-fault";
 
 const applicationId = 0x53574d31;
-export const latestM1Version = 19;
-export type M1Version = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
+export const latestM1Version = 20;
+export type M1Version = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
 export function isM1Version(value: unknown): value is M1Version {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= latestM1Version;
 }
@@ -50,7 +51,7 @@ const editSchema = [
     payload TEXT NOT NULL
   ) STRICT`],
 ] as const;
-const schemaFor = (version: M1Version) => version >= 3 ? [...schema, ...editSchema, ...parentSchema, ...studentRecordSchema(version), ...(version >= 8 ? [lifecycleSchema] : []), ...(version >= 11 ? studyPlanSchema : []), ...(version >= 12 ? [planVersionSchema] : []), ...(version >= 13 ? [planLinkSchema] : []), ...(version >= 14 ? [dailySchema] : []), ...(version >= 15 ? [trackingSchema] : []), ...(version >= 16 ? [reviewSchema] : []), ...(version >= 17 ? sopSchema : []), ...(version >= 18 ? reportSchema : []), ...(version >= 19 ? reportReferenceSchema : [])]
+const schemaFor = (version: M1Version) => version >= 3 ? [...schema, ...editSchema, ...parentSchema, ...studentRecordSchema(version), ...(version >= 8 ? [lifecycleSchema] : []), ...(version >= 11 ? studyPlanSchema : []), ...(version >= 12 ? [planVersionSchema] : []), ...(version >= 13 ? [planLinkSchema] : []), ...(version >= 14 ? [dailySchema] : []), ...(version >= 15 ? [trackingSchema] : []), ...(version >= 16 ? [reviewSchema] : []), ...(version >= 17 ? sopSchema : []), ...(version >= 18 ? reportSchema : []), ...(version >= 19 ? reportReferenceSchema : []), ...(version >= 20 ? personalWorkSchema : [])]
   : version === 2 ? [...schema, ...editSchema] : schema;
 const markerFor = (version: M1Version) => "mvp-v" + version + "\n";
 const studentColumns = "id, alias, grade, subjects, goal, notes, created_at AS createdAt";
@@ -114,6 +115,7 @@ function checkDatabase(db: DatabaseSync, version: M1Version): void {
   if (version >= 17) automatic.push(...sopIndexes);
   if (version >= 18) automatic.push(...reportIndexes);
   if (version >= 19) automatic.push("sqlite_autoindex_daily_report_references_1");
+  if (version >= 20) automatic.push(...personalWorkIndexes);
   const expected = schemaFor(version);
   const explicitMatch = expected.every(([name, type, ddl]) => definitions.some(object =>
     object.name === name && object.type === type && typeof object.sql === "string" && canonical(object.sql) === canonical(ddl)));
@@ -134,6 +136,7 @@ function checkDatabase(db: DatabaseSync, version: M1Version): void {
   if (version >= 16) verifyReviewSnapshots(db);
   if (version >= 17) verifySopStructure(db);
   if (version >= 18) verifyReportStructure(db);
+  if (version >= 20) verifyPersonalWork(db);
 }
 
 function inputObject(raw: unknown): Record<string, unknown> {
@@ -496,6 +499,11 @@ export class WorkspaceDatabase {
     return this.write(()=>writeReport(this.db,raw));
   }
 
+  savePersonalWork(raw:unknown){
+    if(this.version<20)throw new WorkspaceFault("invalid","个人班次与打卡需要 v20 档案。");
+    return this.write(()=>writePersonalWork(this.db,raw));
+  }
+
   addQuickLesson(ops: DatabaseSync, raw: unknown): Lesson {
     if (this.version < 14) throw new WorkspaceFault("invalid", "当前档案尚不支持快速学习登记。");
     return this.write(() => saveQuickLesson(this.db, ops, raw));
@@ -591,6 +599,6 @@ const m1ParentProtection = {
 export function m1ProtectionLayout(version: M1Version) {
   if (version <= 3) return version === 3 ? m1ParentProtection : version === 2 ? m1EditProtection : m1Protection;
   return { ...m1ParentProtection, version, marker: markerFor(version),
-    tables: [...m1ParentProtection.tables, ...studentRecordSchema(version).map(entry => entry[0]), ...(version >= 8 ? [lifecycleSchema[0]] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionSchema[0]] : []), ...(version >= 13 ? [planLinkSchema[0]] : []), ...(version >= 14 ? [dailySchema[0]] : []), ...(version >= 15 ? [trackingSchema[0]] : []), ...(version >= 16 ? [reviewSchema[0]] : []), ...(version >= 17 ? sopTables : []), ...(version >= 18 ? reportTables : []), ...(version >= 19 ? [reportReferenceSchema[0][0]] : [])],
+    tables: [...m1ParentProtection.tables, ...studentRecordSchema(version).map(entry => entry[0]), ...(version >= 8 ? [lifecycleSchema[0]] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionSchema[0]] : []), ...(version >= 13 ? [planLinkSchema[0]] : []), ...(version >= 14 ? [dailySchema[0]] : []), ...(version >= 15 ? [trackingSchema[0]] : []), ...(version >= 16 ? [reviewSchema[0]] : []), ...(version >= 17 ? sopTables : []), ...(version >= 18 ? reportTables : []), ...(version >= 19 ? [reportReferenceSchema[0][0]] : []), ...(version >= 20 ? personalWorkTables : [])],
     ddl: schemaFor(version).map(entry => entry[2]) };
 }

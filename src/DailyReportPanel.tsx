@@ -1,12 +1,13 @@
 import {useEffect,useRef,useState} from "react";
 import type {Student,WorkspaceApi} from "./contracts";
-import {newReportDraft,newReportSlot,renderReportBody,reportBodyLimit,reportTypes,useReportStructure,validReportDate,
+import {newReportDraft,newReportSlot,renderReportBody,reportBodyLimit,reportShiftSlots,reportTypes,useReportStructure,validReportDate,
   confirmedReportItems,reportItemCategory,reusableReportItems,type ReportCombination,type ReportReference,type ReportSlot,
   type ReportCandidate,type ReportDay,type ReportDraft,type ReportFacts,type ReportItem,type ReportListing,
   type ReportRevision,type ReportSave,type ReportSettings} from "./daily-report-model";
 import {ReportFields,ReportReferences,ReportSettingsFields} from "./DailyReportFields";
 import {DailyReportReferencePanel,type ReferenceEdit} from "./DailyReportReferencePanel";
 import {shanghaiParts} from "./schedule-calendar";
+import type {PersonalShift} from "./personal-work-model";
 import "./daily-report.css";
 
 type Editor={draft:ReportDraft;manualBody:string|null;origin:ReportRevision["origin"]};
@@ -18,9 +19,11 @@ function fromSaved(saved:ReportRevision):Editor{
   return {draft:saved.draft,manualBody:saved.origin==="pasted"||saved.body!==renderReportBody(saved.date,saved.draft)?saved.body:null,origin:saved.origin};
 }
 
-export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;students:Student[];visible:boolean}){
+export function DailyReportPanel({api,students,visible,personalEnabled=false}:{api:WorkspaceApi;students:Student[];
+  visible:boolean;personalEnabled?:boolean}){
   const [date,setDate]=useState(today),[tab,setTab]=useState<"write"|"history"|"settings"|"references">("write");
   const [day,setDay]=useState<{date:string;value:ReportDay}>(),[editor,setEditor]=useState<Editor>();
+  const [activeShift,setActiveShift]=useState<{date:string;shift:PersonalShift}>();
   const [settingsEdit,setSettingsEdit]=useState<ReportSettings>(),[dirty,setDirty]=useState(false);
   const [libraryStudent,setLibraryStudent]=useState("");
   const [referenceEdit,setReferenceEdit]=useState<ReferenceEdit>(),[referenceRefresh,setReferenceRefresh]=useState(0);
@@ -36,6 +39,7 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
   const [viewing,setViewing]=useState<{date:string;revisions:ReportRevision[];revision:number}>();
   const viewingSequence=useRef(0);
   const value=day?.date===date?day.value:undefined;
+  const shift=activeShift?.date===date?activeShift.shift:value?.shift;
   const latest=value?.history[0];
   const body=editor?(editor.manualBody??renderReportBody(date,editor.draft)):(latest?.body??"");
   const canEdit=Boolean(value&&editor);
@@ -59,11 +63,25 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
         const next=result.value.history[0];
         setDay({date,value:result.value});setSettingsEdit(undefined);
         setEditor(next?(next.state==="draft"?fromSaved(next):undefined):
-          {draft:newReportDraft(date,result.value.settings),manualBody:null,origin:"composed"});
+          {draft:newReportDraft(date,result.value.settings,undefined,result.value.shift),manualBody:null,origin:"composed"});
       }).catch(()=>{if(alive)setDayError("无法读取本机日报。");});
     }
     return()=>{alive=false;};
   },[api,date,visible,value,reload]);
+  useEffect(()=>{
+    if(!visible||!personalEnabled)return;
+    let active=true;
+    setFacts(undefined);setFactsError("");
+    void api.personalDay(date).then(result=>{if(active&&result.ok)setActiveShift({date,shift:result.value.shift});})
+      .catch(()=>undefined);
+    return()=>{active=false;};
+  },[api,date,visible,personalEnabled]);
+  useEffect(()=>{
+    if(activeShift?.date!==date||latest||dirty)return;
+    const actual=activeShift.shift;
+    setEditor(current=>current&&current.manualBody===null&&current.draft.shiftPreset!==actual?
+      {...current,draft:{...current.draft,shiftPreset:actual,slots:reportShiftSlots(actual)}}:current);
+  },[activeShift,date,latest,dirty]);
 
   useEffect(()=>{
     if(!visible||tab!=="history"||!range.from||!range.to)return;
@@ -295,7 +313,8 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
       </div>
       <div className="report-layout" data-editing={canEdit}>
         {editor&&<fieldset className="report-editor" disabled={locked} aria-label="结构化编辑">
-          <ReportFields date={date} value={editor.draft} settings={value.settings} facts={facts} onChange={update} onSaveCombination={storeCombination}/>
+          <ReportFields date={date} value={editor.draft} settings={value.settings} facts={facts} onChange={update}
+            personalShift={shift} onSaveCombination={storeCombination}/>
           <ReportReferences key={date} api={api} date={date} students={students} settings={value.settings} facts={facts}
             factsError={factsError} loading={loadingFacts} onLoad={()=>void loadFacts()} slots={editor.draft.slots} onInsert={insert}
             onUseCombination={useCombination} onManageStudent={id=>{setLibraryStudent(id);setTab("settings");}}/>
@@ -339,7 +358,7 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
               }}>按结构重新生成</button>}
             <button type="button" className="secondary" disabled={locked} onClick={()=>{
               if(dirty&&!window.confirm("开始导入会替换当前尚未保存的编辑。继续？"))return;
-              setEditor({draft:newReportDraft(date,value.settings,editor.draft.type),origin:"pasted",manualBody:""});setDirty(true);
+              setEditor({draft:newReportDraft(date,value.settings,editor.draft.type,editor.draft.shiftPreset??shift),origin:"pasted",manualBody:""});setDirty(true);
               setNotice("请在最终正文框粘贴原稿。");
             }}>粘贴导入日报</button>
           </div>}

@@ -34,6 +34,9 @@
 .report-item-category { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; flex: 0 0 auto; }
 .report-item-category select { min-height: 29px; padding: 3px 5px; }
 .report-slot-heads { margin-top: 8px; }
+.report-segment-actions { margin: 7px 0; }
+.report-shift-row { align-items: center; margin: 8px 0; }
+.report-shift-row label { max-width: 145px; }
 .report-reference-archive > .panel { margin: 12px 0; }
 .report-reference-archive .report-actions { margin-top: 8px; }
 .report-reference-archive .report-history-body textarea { font-weight: normal; }

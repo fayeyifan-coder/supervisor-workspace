@@ -1,4 +1,5 @@
 import {shanghaiMinute,weekday} from "./schedule-calendar";
+import {personalReportHours,type PersonalShift} from "./personal-work-model";
 
 export const reportBodyLimit=24_000;
 export const reportTemplateVersion=1;
@@ -6,7 +7,7 @@ export const reportTypes={weekday:"周内",branch:"周末 · 校区格式",weeke
 export type ReportType=keyof typeof reportTypes;
 export const reportCategories=["日常事务","督学管理","学科辅导","学习规划","家校沟通","教学办公"] as const;
 export type ReportCategory=typeof reportCategories[number];
-export const reportSourceLabels={attendance:"实际到课",learning:"学习登记",work:"工作日志",sop:"SOP",parent:"家长诉求与跟进",office:"教学办公",history:"本人日报",library:"常用事项",handover:"交接参考",company:"公司样例"} as const;
+export const reportSourceLabels={attendance:"实际到课",learning:"学习登记",work:"工作日志",sop:"SOP",punch:"已确认个人打卡",parent:"家长诉求与跟进",office:"教学办公",history:"本人日报",library:"常用事项",handover:"交接参考",company:"公司样例"} as const;
 export interface ReportRef {kind:keyof typeof reportSourceLabels;id:string;revision:string;studentIds:string[]}
 export interface ReportCandidate {ref:ReportRef;status:string;text:string;detail?:string;category?:ReportCategory}
 export interface ReportItem {id:string;text:string;state:"ready"|"review";ref?:ReportRef;category?:ReportCategory}
@@ -24,14 +25,14 @@ export interface ReportDraft {
   type:ReportType;templateVersion:1|2;settingsRevision:number;identity:ReportIdentity;monthWeek:string;studentCount:string;
   slots:ReportSlot[];attendance:{am:ReportNumbers;pm:ReportNumbers;day:ReportNumbers};
   attendanceRefs:ReportRef[];todayLessons:string;monthLessons:string;summary:string;plan:string;nextWeek:boolean;
-  branchRate?:string;branchLessonTotal?:string;
+  branchRate?:string;branchLessonTotal?:string;shiftPreset?:PersonalShift;
 }
 export interface ReportRevision {
   date:string;revision:number;state:"draft"|"confirmed";draft:ReportDraft;body:string;
   origin:"composed"|"pasted";savedAt:number;confirmedAt:number|null;
 }
 export interface ReportListing {date:string;revision:number;type:ReportType;state:ReportRevision["state"];savedAt:number;confirmedRevision:number|null}
-export interface ReportDay {history:ReportRevision[];settings:ReportSettings}
+export interface ReportDay {history:ReportRevision[];settings:ReportSettings;shift?:PersonalShift}
 export interface ReportStatistics {
   values:ReportDraft["attendance"];refs:ReportRef[];notes:string[];halfDayVisits:number|null;needsReview:boolean;
 }
@@ -58,12 +59,32 @@ export function suggestedMonthWeek(date:string):string{
 export function newReportSlot(id:string,time="",half:ReportSlot["half"]="am"):ReportSlot{
   return {id,time,half,items:[]};
 }
-export function newReportDraft(date:string,settings:ReportSettings,type:ReportType=suggestedReportType(date)):ReportDraft{
+export function reportShiftSlots(shift:PersonalShift):ReportSlot[]{
+  return personalReportHours[shift].map((time,index)=>newReportSlot("shift-"+shift+"-"+index,time,time<"12:00"?"am":"pm"));
+}
+export function newReportDraft(date:string,settings:ReportSettings,type:ReportType=suggestedReportType(date),shift?:PersonalShift):ReportDraft{
   return {type,templateVersion:reportLayoutVersion(type),settingsRevision:settings.revision,identity:{...settings.identity},
-    monthWeek:suggestedMonthWeek(date),studentCount:"",slots:type==="weekday"?[newReportSlot("weekday-1")]:
+    monthWeek:suggestedMonthWeek(date),studentCount:"",slots:shift?reportShiftSlots(shift):type==="weekday"?[newReportSlot("weekday-1")]:
       (type==="branch"?branchWeekendTimes:weekendTimes).map((time,i)=>newReportSlot("weekend-"+i,time,i<2?"am":"pm")),
     attendance:{am:blankNumbers(),pm:blankNumbers(),day:blankNumbers()},attendanceRefs:[],
-    todayLessons:"",monthLessons:"",summary:"",plan:"",nextWeek:false};
+    todayLessons:"",monthLessons:"",summary:"",plan:"",nextWeek:false,...(shift?{shiftPreset:shift}:{})};
+}
+
+export function reportTimeBounds(time:string):[string,string]|null{
+  const range=/^\s*(\d{1,2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2})\s*$/.exec(time);
+  if(!range)return null;
+  const start=range[1].padStart(5,"0"),end=range[2].padStart(5,"0");
+  return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start)&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(end)&&start<end?[start,end]:null;
+}
+export function splitReportSlot(slot:ReportSlot,cut:string,id:string):[ReportSlot,ReportSlot]|null{
+  const bounds=reportTimeBounds(slot.time);
+  if(!bounds||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(cut)||cut<=bounds[0]||cut>=bounds[1])return null;
+  return [{...slot,time:bounds[0]+"—"+cut,heads:undefined},newReportSlot(id,cut+"—"+bounds[1],slot.half)];
+}
+export function mergeReportSlots(a:ReportSlot,b:ReportSlot):ReportSlot|null{
+  const first=reportTimeBounds(a.time),second=reportTimeBounds(b.time);
+  if(!first||!second||first[1]!==second[0]||a.items.length+b.items.length>32)return null;
+  return {...a,time:first[0]+"—"+second[1],items:[...a.items,...b.items],heads:undefined};
 }
 
 function numbered(texts:readonly string[]):string[]{
