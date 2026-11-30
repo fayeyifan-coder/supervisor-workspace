@@ -53,10 +53,12 @@ async function activateSyntheticRecovery(ready) {
   assert(ready.startsWith(owner+"\\sw-m2d-restore-")&&ready.endsWith("\\profile\\restore.ready"));
   const done=once(child,'exit');
   await main('(()=>{const d='+E+'.dialog;d.showOpenDialog=async()=>({canceled:false,filePaths:['+JSON.stringify(ready)+']});d.showMessageBox=async()=>({response:1});return true;})()');
-  assert.equal(ok(await api('activateRecovery')),true);
-  const [code]=await done;
+  // The renderer can close before its IPC response reaches the inspector.
+  await ui('void window.supervisorWorkspace.activateRecovery()');
+  ws.close();
+  const [code]=await Promise.race([done,delay(12000,null,{ref:false}).then(()=>{throw Error('Switch did not exit');})]);
   assert.equal(code,0);
-  ws.close();child=undefined;
+  child=undefined;
   await launch();
 }
 async function click(text, scope = 'button') { await ui('Array.from(document.querySelectorAll('+JSON.stringify(scope)+')).find(x=>x.textContent.trim()==='+JSON.stringify(text)+').click();true'); await delay(120); }

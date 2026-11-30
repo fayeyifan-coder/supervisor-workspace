@@ -2,6 +2,7 @@ const assert=require("node:assert/strict");
 const {randomUUID,createHash}=require("node:crypto");
 const {join}=require("node:path");
 const fs=require("node:fs");
+const {Workbook}=require("exceljs");
 const {mondayOf,shanghaiParts,weekday}=require("../build/schedule-calendar.js");
 const {validateProtection}=require("../build/offline-protection.js");
 
@@ -101,7 +102,15 @@ module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,p
  const recoveredBackup=ok(await api("exportProtection"));
  const recoveredExport=ok(await api("prepareBusinessExport",{includeSourceText:false}));
  assert.equal(recoveredExport.tables.length,47);
- ok(await api("cancelBusinessExport",recoveredExport.token));
+ const published=ok(await api("writeBusinessExport",recoveredExport.token));
+ for(const file of published.files)assert.equal(createHash("sha256").update(fs.readFileSync(join(published.location,file.name))).digest("hex"),file.sha256);
+ const exported=JSON.parse(fs.readFileSync(join(published.location,"business-data.json"),"utf8"));
+ assert.equal(exported.m1Version,17);
+ const workbook=new Workbook();
+ await workbook.xlsx.readFile(join(published.location,"business-data.xlsx"));
+ const revisions=exported.tables.find(table=>table.table==="attendance_group_visit_versions");
+ assert(revisions.rows.length>=saved.length);
+ assert.equal(workbook.getWorksheet(revisions.sheet).rowCount,revisions.rows.length+1);
  await picker(recoveredBackup.location);
  const restored=ok(await api("restoreProtection"));
  await activateSyntheticRecovery(join(restored.location,"restore.ready"));
@@ -110,7 +119,7 @@ module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,p
  assert.deepEqual(ok(await api("groupedAttendance",monday)).visits,saved);
  assert.equal(ok(await api("groupedAttendanceStats",day,day)).studySeconds,after.studySeconds);
  return {students:20,date:day,version:17,ops:4,unknownVisible:20,batchHoursSaved:20,individualSeconds:4500,expectedSeconds:after.studySeconds,
-  reviewRecovery:{unpublishedPreserved:true,partCommittedAfterRestart:true,legacyGuardVerified:true,replayExact:true,blockedAndResumed:["backup","export","switch"],isolatedActivationPassed:true},
+  reviewRecovery:{unpublishedPreserved:true,partCommittedAfterRestart:true,legacyGuardVerified:true,replayExact:true,blockedAndResumed:["backup","export","switch"],exportedVisitRevisions:revisions.rows.length,isolatedActivationPassed:true},
   reopened:true,backupSchema:packed.summary.m1Version,exportTables:preview.tables.length,screenshots:["batch7b-duration-pending.png","batch7b-registration.png","batch7b-statistics.png","batch7b-journal-recovery.png"]};
 };
 
