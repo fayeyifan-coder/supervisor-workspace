@@ -68,7 +68,7 @@ function SummaryComparison({current,latest,onApply,onCancel}:{
         <div><strong>现有正文</strong><p>{current[key]||"（空白）"}</p></div>
         <div><strong>最新建议</strong><p>{latest[key]||"（空白）"}</p></div>
       </div>
-      <label><input type="checkbox" aria-label={"采用最新"+label} checked={Object.hasOwn(choices,key)}
+      <label className="sop-compare-choice"><input type="checkbox" aria-label={"采用最新"+label} checked={Object.hasOwn(choices,key)}
         onChange={e=>{
           const selected=e.target.checked;
           setChoices(previous=>{
