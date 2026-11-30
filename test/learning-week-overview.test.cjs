@@ -42,6 +42,8 @@ test('grade and subject cohort shows recorded progress, weakness and pending che
  student('合成同年级英语','七年级','英语');
  student('合成不同年级数学','三年级','数学');
  student('合成未知年级数学','未识别年级','数学');
+ f.m1.addLesson({id:randomUUID(),studentId:target.id,date:'2026-11-24',subject:'数学',task:'合成历史任务',
+  completion:'已完成',assessment:'合成正向评价',nextStep:''});
  const lesson={studentId:target.id,date:'2026-11-27',subject:'数学',content:'合成最新章节',completion:'partial',
   mastery:'unassessed',tags:[],problem:'合成已登记薄弱内容',intervention:'',next:'',source:'other',
   attendanceId:null,taskId:null,priorTaskId:null,planning:null};

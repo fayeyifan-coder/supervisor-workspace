@@ -4,22 +4,33 @@ const {mondayOf,shanghaiParts,shiftDate}=require('../build/schedule-calendar.js'
 
 module.exports=async function acceptFrequentWork({main,ui,api,ok,wait,click,select,profileShot,E,reopen}){
  assert.equal(ok(await api('workspaceInfo')).mode,'synthetic');
- assert.equal(await main(E+'.app.getVersion()'),'0.7.1');
+ assert.equal(await main(E+'.app.getVersion()'),require('../package.json').version);
  const today=shanghaiParts(Date.now()).date;
  const week=mondayOf(today);
  const dayIndex=Array.from({length:7},(_,i)=>shiftDate(week,i)).indexOf(today);
  const roster=[
   ['合成数学甲','初一','数学'],['合成数学乙','七年级','数学'],['合成英语甲','初中一年级','英语'],
   ['合成低年级','三年级','数学'],['合成其他年级','预备阶段','数学'],['合成暂停甲','六年级','数学'],
+  ['合成归档甲','高一','数学'],
  ];
  const students=[];
  for(const [alias,grade,subjects] of roster){
   students.push(ok(await api('createStudent',{id:randomUUID(),alias,grade,subjects,goal:'',notes:''})));
  }
- const [target,,,,,paused]=students;
- const stateRequest=randomUUID();
- ok(await api('saveStudentLifecycle',{studentId:paused.id,requestId:stateRequest,expectedRevision:0,status:'paused',reason:'合成暂停'}));
- ok(await api('resolveStudentWrite','confirm',stateRequest));
+ const [target,,,,,paused,archived]=students;
+ for(const [student,status] of [[paused,'paused'],[archived,'archived']]){
+  const requestId=randomUUID();
+  ok(await api('saveStudentLifecycle',{studentId:student.id,requestId,expectedRevision:0,status,reason:'合成状态调整'}));
+  ok(await api('resolveStudentWrite','confirm',requestId));
+ }
+ const {emptyPlan}=require('../build/study-plan-model.js');
+ const fields={...emptyPlan(),title:'合成分式规划',subjects:['数学'],entries:[
+  {id:randomUUID(),subject:'数学',month:'',week:'',kind:'week',content:'合成分式预习与练习',estimated:'',
+   from:today,to:today,sources:[]},
+ ]};
+ const planId=ok(await api('createManualPlan',{studentId:target.id,id:randomUUID(),fields}));
+ ok(await api('savePlanVersion',{studentId:target.id,planId,requestId:randomUUID(),expectedRevision:0,
+  effectiveOn:today,startsOn:week,endsOn:'',state:'active',reason:'合成启用',fields}));
  const lesson={id:randomUUID(),studentId:target.id,date:today,subject:'数学',content:'合成分式章节',
   completion:'partial',mastery:'unassessed',tags:[],problem:'合成符号观察',intervention:'',next:'',
   source:'other',attendanceId:null,taskId:null,priorTaskId:null,planning:null};
@@ -75,8 +86,10 @@ module.exports=async function acceptFrequentWork({main,ui,api,ok,wait,click,sele
  await profileShot('v071-roster.png');
  await select('.student-roster-filter select','paused');
  assert.deepEqual(await groups(),[['roster-grade-6','六年级1 人']]);
+ await select('.student-roster-filter select','archived');
+ assert.deepEqual(await groups(),[['roster-grade-10','高一1 人']]);
  await select('.student-roster-filter select','all');
- assert.equal((await groups()).length,4);
+ assert.equal((await groups()).length,5);
 
  await main('globalThis.copiedTeachingSummary="";'+E+'.clipboard.writeText=value=>{globalThis.copiedTeachingSummary=value;};true');
  const setCohort=async(page,selector,gradePos,subjectPos)=>{
@@ -108,7 +121,9 @@ module.exports=async function acceptFrequentWork({main,ui,api,ok,wait,click,sele
   assert(!summary.includes('合成英语甲')&&!summary.includes('合成低年级'));
   return summary;
  };
- await setCohort('学习规划总览','.study-plan-board',1,3);
+ const planSummary=await setCohort('学习规划总览','.study-plan-board',1,3);
+ assert(planSummary.includes('合成分式预习与练习'));
+ await profileShot('v071-plan.png');
  const summary=await setCohort('学习管理总览','.weekly-management',0,1);
  for(const value of ['合成分式章节','部分完成','合成符号观察','合成分式单元','合成分式检测'])assert(summary.includes(value));
  await profileShot('v071-cohort.png');
