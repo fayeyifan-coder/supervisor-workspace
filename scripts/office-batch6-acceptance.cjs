@@ -43,7 +43,7 @@ async function fixtures(output){
 }
 
 module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,output}){
- assert.equal(await main(E+'.app.getVersion()'),'0.6.0');
+ assert.equal(await main(E+'.app.getVersion()'),require('../package.json').version);
  assert.equal(ok(await api('studentRecordVersion')),16);
  assert.equal(ok(await api('workspaceInfo')).mode,'synthetic');
  const paths=await fixtures(output),students=[];

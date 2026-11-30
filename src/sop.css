@@ -1,0 +1,33 @@
+.sop{margin-top:1rem}
+.sop-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.7rem}
+.sop-heading h2,.sop-heading h3{margin:.2rem 0}
+.sop-heading p{margin:.25rem 0}
+.sop-progress{font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.sop-progress strong{font-size:1.2rem}
+.sop-progress progress{width:7rem;accent-color:#30533a}
+.sop-actions{display:flex;align-items:flex-end;flex-wrap:wrap;gap:.4rem;margin:.65rem 0}
+.sop-actions label,.sop-fields label,.sop-notes label,.sop-template-editor>label{display:grid;gap:.2rem}
+.sop button[aria-pressed=true]{background:#e1e9de;border-color:#60745d;color:#1e3423}
+.sop-weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.35rem;margin:.7rem 0}
+.sop-weekdays button{padding:.4rem .25rem}
+.sop-weekdays small{display:block;font-variant-numeric:tabular-nums}
+.sop-section{border-top:1px solid #c7cec3;padding-top:.65rem}
+.sop-task-list,.sop-template-list{margin:.4rem 0;padding:0;list-style:none}
+.sop-task-list li,.sop-template-list li{padding:.65rem 0;border-bottom:1px solid #dce0d7;display:grid;gap:.65rem;align-items:start}
+.sop-task-list li{grid-template-columns:minmax(6.5rem,9rem) minmax(14rem,1fr) minmax(10rem,auto)}
+.sop-template-list li{grid-template-columns:1fr auto}
+.sop-task-list li p,.sop-template-list li p{margin:.25rem 0;overflow-wrap:anywhere}
+.sop-slot{font-variant-numeric:tabular-nums}
+.sop-state{font-size:.9rem;color:#526051;white-space:nowrap}
+.sop-state[data-state=done]{color:#24613d;font-weight:600}
+.sop-state[data-state=deferred]{color:#815115}
+.sop-task-actions{justify-content:flex-end}
+.sop-fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.65rem;margin:.65rem 0}
+.sop-notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:.7rem;margin:.65rem 0}
+.sop-notes textarea{width:100%;min-height:4rem}
+.sop-edit,.sop-history{margin:.9rem 0}
+.sop-edit fieldset{padding:.75rem;border:1px solid #c7cec3;min-width:0}
+.sop-template-editor{margin:.7rem 0}
+.sop-history details p{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:800px){.sop-task-list li,.sop-template-list li{grid-template-columns:1fr;gap:.25rem}.sop-task-actions{justify-content:flex-start}}
+@media(max-width:500px){.sop-weekdays{grid-template-columns:repeat(4,minmax(0,1fr))}}

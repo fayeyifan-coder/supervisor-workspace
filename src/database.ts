@@ -13,6 +13,8 @@ import { dailySchema, saveQuickLesson, verifyDailyRecords } from "./learning-dai
 import { trackingSchema, writeTracking, verifyTracking } from "./learning-tracking";
 import { reviewSchema, saveReview, verifyReviewSnapshots } from "./learning-week-review";
 import { sopSchema, sopTables, sopIndexes, verifySopStructure } from "./sop-schema";
+import { readSopDraft, writeSop } from "./sop";
+import type { SopSource } from "./sop-model";
 export { WorkspaceFault } from "./workspace-fault";
 
 const applicationId = 0x53574d31;
@@ -475,6 +477,13 @@ export class WorkspaceDatabase {
   saveLearningTracking(work: DatabaseSync, raw: unknown) {
     if(this.version<15)throw new WorkspaceFault("invalid","当前档案不支持学科单元。");
     return this.write(()=>writeTracking(this.db,work,raw));
+  }
+
+  saveSop(raw: unknown, summary?:{week:string;sources:SopSource[];attendanceUnresolved:number}) {
+    if(this.version<17)throw new WorkspaceFault("invalid","督学工作流需要 v17 档案。");
+    return this.write(()=>writeSop(this.db,raw,summary
+      ? ()=>readSopDraft(this.db,summary.week,summary.sources,summary.attendanceUnresolved)
+      : undefined));
   }
 
   addQuickLesson(ops: DatabaseSync, raw: unknown): Lesson {

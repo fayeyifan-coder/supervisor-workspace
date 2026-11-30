@@ -7,7 +7,7 @@ const {shanghaiParts,mondayOf,shiftDate}=require('../build/schedule-calendar.js'
 const sha=b=>createHash('sha256').update(b).digest('hex');
 
 module.exports=async function accept({main,ui,api,ok,wait,click,profileShot,E,output}){
- assert.equal(await main(E+'.app.getVersion()'),'0.6.0');
+ assert.equal(await main(E+'.app.getVersion()'),require('../package.json').version);
  assert.equal(ok(await api('workspaceInfo')).mode,'synthetic');
  assert.equal(ok(await api('studentRecordVersion')),16);
  const paths=await fixtures(output),students=[];
