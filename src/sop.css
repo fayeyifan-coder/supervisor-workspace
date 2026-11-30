@@ -29,5 +29,10 @@
 .sop-edit fieldset{padding:.75rem;border:1px solid #c7cec3;min-width:0}
 .sop-template-editor{margin:.7rem 0}
 .sop-history details p{white-space:pre-wrap;overflow-wrap:anywhere}
+.sop-summary-comparison fieldset{margin:.6rem 0}
+.sop-summary-comparison p{white-space:pre-wrap;overflow-wrap:anywhere}
+.sop-summary-comparison input[type=checkbox]{width:auto;margin-right:.4rem}
+.sop-merge-text{display:grid;gap:.25rem;margin:.5rem 0}
+.sop-merge-text textarea{min-height:4rem}
 @media(max-width:800px){.sop-task-list li,.sop-template-list li{grid-template-columns:1fr;gap:.25rem}.sop-task-actions{justify-content:flex-start}}
 @media(max-width:500px){.sop-weekdays{grid-template-columns:repeat(4,minmax(0,1fr))}}

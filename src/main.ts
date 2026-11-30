@@ -906,9 +906,6 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     for(const row of work.prepare("SELECT id,updated_at,status FROM work_items WHERE work_date BETWEEN ? AND ?").all(week,end)){
       sources.push({kind:"work",id:String(row.id),version:Number(row.updated_at),status:String(row.status)});
     }
-    for(const row of m1.prepare("SELECT request_id,revision FROM parent_followups WHERE followed_on BETWEEN ? AND ?").all(week,end)){
-      sources.push({kind:"parent",id:String(row.request_id),version:Number(row.revision)});
-    }
     const fromAt=shanghaiMinute(week,"00:00")!, until=shanghaiMinute(shiftDate(week,7),"00:00")!;
     for(const row of m1.prepare(`SELECT student_id,from_on,to_on,MAX(revision) AS revision FROM learning_week_reviews
       WHERE state='confirmed' AND saved_at>=? AND saved_at<? GROUP BY student_id,from_on,to_on`).all(fromAt,until)){

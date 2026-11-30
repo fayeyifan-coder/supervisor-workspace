@@ -120,9 +120,11 @@ function summaryRecord(raw:unknown):SopSummary {
 export function readSopWeek(db:DatabaseSync, raw:unknown):SopWeek {
   const week=sopWeekStart(raw);
   const saved=db.prepare("SELECT template_revision FROM sop_weeks WHERE week_start=?").get(week);
+  const applicable=readTemplate(db,week);
   const tasks=db.prepare(taskSelect+" ORDER BY t.rowid").all(week).map(taskRecord)
     .sort((a,b)=>a.scheduledOn.localeCompare(b.scheduledOn)||(a.start||"24:00").localeCompare(b.start||"24:00"));
   return {week,enabled:Boolean(saved),templateRevision:(saved?.template_revision as number|undefined)??null,
+    applicableTemplate:{revision:applicable.revision,count:applicable.tasks.filter(task=>task.enabled).length},
     template:readTemplate(db),tasks,summaries:db.prepare("SELECT * FROM sop_week_summaries WHERE week_start=? ORDER BY revision DESC").all(week).map(summaryRecord)};
 }
 function taskInput(raw:unknown,week:string,now:number,prior?:SopTask):SopTaskInput {
@@ -145,13 +147,34 @@ function taskInput(raw:unknown,week:string,now:number,prior?:SopTask):SopTaskInp
   }),notes:text(row.notes,1600),outcome:text(row.outcome,1600)};
 }
 
+function readSopParentSources(db:DatabaseSync,start:string,end:string) {
+  const sources:SopSource[]=[];
+  for(const row of db.prepare("SELECT request_id,recorded_at FROM parent_concerns WHERE reported_on BETWEEN ? AND ?").all(start,end)){
+    const id=String(row.request_id);
+    sources.push({kind:"parent",id,version:Number(row.recorded_at),parentRecord:{type:"concern",concernId:id}});
+  }
+  const latestStatus=new Map<string,string>();
+  const records=db.prepare(`SELECT request_id,concern_id,revision,status FROM parent_followups
+    WHERE followed_on BETWEEN ? AND ? ORDER BY concern_id,revision`);
+  for(const row of records.iterate(start,end)){
+    const concernId=String(row.concern_id),status=String(row.status);
+    latestStatus.set(concernId,status);
+    sources.push({kind:"parent",id:String(row.request_id),version:Number(row.revision),status,parentRecord:{type:"followup",concernId}});
+  }
+  const concerns=sources.filter(source=>source.parentRecord?.type==="concern").length;
+  const followUps=sources.length-concerns;
+  const resolved=[...latestStatus.values()].filter(status=>status==="resolved").length;
+  return {sources,concerns,followUps,linkedConcerns:latestStatus.size,resolved};
+}
+
 export function readSopDraft(db:DatabaseSync,rawWeek:unknown,sources:SopSource[],attendanceUnresolved=0):SopDraft {
   const {week,tasks,summaries}=readSopWeek(db,rawWeek);
+  const parents=readSopParentSources(db,week,shiftDate(week,6));
   const facts:SopFacts={week,tasks:tasks.map(({id,revision,state,outcome})=>({id,revision,state,outcome})),
-    sources:[...sources].sort((a,b)=>a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id)),attendanceUnresolved};
+    sources:[...sources,...parents.sources].sort((a,b)=>a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id)),attendanceUnresolved};
   const count=(kind:SopSource["kind"],status?:string)=>sources.filter(item=>item.kind===kind&&(!status||item.status===status)).length;
   const boxes=Object.entries(sopStates).map(([key,label])=>label+" "+tasks.filter(task=>task.state===key).length+" 项");
-  const work=count("work"), attendance=count("attendance"), reviews=count("review"), parents=count("parent"), docs=count("archive");
+  const work=count("work"), attendance=count("attendance"), reviews=count("review"), docs=count("archive");
   const outcomes=tasks.filter(task=>task.outcome).map(task=>task.title+"："+task.outcome);
   const quantities=tasks.flatMap(task=>task.metrics.flatMap((metric,index)=>{
     const value=task.quantities[index].completed;
@@ -165,7 +188,8 @@ export function readSopDraft(db:DatabaseSync,rawWeek:unknown,sources:SopSource[]
     (attendanceUnresolved?" 有 "+attendanceUnresolved+" 组到课记录待核对。":"");
   if(quantities.length)draft.workload+="\n"+quantities.join("\n");
   draft.feedback=reviews?"本周保存了 "+reviews+" 份已确认学生周复盘。":"本周尚无已保存的确认复盘。";
-  draft.parents=parents?"本周登记 "+parents+" 条家长跟进。":"本周尚无家长跟进记录。";
+  draft.parents="本周首次诉求 "+parents.concerns+" 项，后续跟进 "+parents.followUps+" 条（涉及 "+parents.linkedConcerns+
+    " 项诉求），本周末次跟进为已解决 "+parents.resolved+" 项。按诉求及跟进日期统计。";
   draft.documents=(docs?"本周有 "+docs+" 份完整归档文件。":"本周尚无可核验的教学办公归档。")+
     (outcomes.length?"\n已登记任务成果\n"+outcomes.join("\n"):"");
   draft.issues=follow.length?"待继续处理："+follow.join("、"):"";
@@ -179,6 +203,12 @@ export function readSopDraft(db:DatabaseSync,rawWeek:unknown,sources:SopSource[]
 }
 
 const receiptTables=["sop_template_revisions","sop_weeks","sop_task_events","sop_week_summaries"] as const;
+function populateSopWeek(db:DatabaseSync,week:string,tasks:SopTemplateTask[]) {
+  const insert=db.prepare("INSERT INTO sop_week_tasks VALUES (?,?,?,?,?)");
+  for(const item of tasks){
+    insert.run(randomUUID(),week,item.id,"template",JSON.stringify(newSopTask(item,shiftDate(week,item.day))));
+  }
+}
 export function writeSop(db:DatabaseSync,raw:unknown,weekDraft?:()=>SopDraft,now=Date.now()):null {
   const request=object(raw), requestId=id(request.requestId);
   if(Buffer.byteLength(JSON.stringify(request))>2*sopTemplateLimit)invalid("此次保存的内容过长。");
@@ -207,13 +237,24 @@ export function writeSop(db:DatabaseSync,raw:unknown,weekDraft?:()=>SopDraft,now
     if(existing)return null;
     const template=readTemplate(db,week);
     db.prepare("INSERT INTO sop_weeks VALUES (?,?,?,?,?)").run(week,template.revision||null,requestId,requestHash,now);
-    const insert=db.prepare("INSERT INTO sop_week_tasks VALUES (?,?,?,?,?)");
-    for(const item of template.tasks.filter(task=>task.enabled)){
-      insert.run(randomUUID(),week,item.id,"template",JSON.stringify(newSopTask(item,shiftDate(week,item.day))));
-    }
+    populateSopWeek(db,week,template.tasks.filter(task=>task.enabled));
     return null;
   }
   if(!existing)return invalid("请先启用本周任务。");
+  if(request.kind==="supplement"){
+    const expected=integer(request.templateRevision,1,Number.MAX_SAFE_INTEGER);
+    // The one-time transition is the retry receipt. Keep the original week's enable receipt.
+    if(existing.template_revision===expected)return null;
+    if(existing.template_revision!==null)conflict("该周已关联固定模板，请核对已生成的任务。");
+    if(week<mondayOf(shanghaiParts(now).date))invalid("历史周保留原有任务。请选择本周或未来周。");
+    const template=readTemplate(db,week), tasks=template.tasks.filter(task=>task.enabled);
+    if(template.revision!==expected||!tasks.length)conflict("可补入的固定模板已变化，请重新读取。");
+    const existingTasks=Number(db.prepare("SELECT count(*) AS total FROM sop_week_tasks WHERE week_start=?").get(week)?.total);
+    if(existingTasks+tasks.length>2*taskLimit)invalid("补入后将超过本周 200 项任务上限。");
+    populateSopWeek(db,week,tasks);
+    db.prepare("UPDATE sop_weeks SET template_revision=? WHERE week_start=?").run(expected,week);
+    return null;
+  }
   if(request.kind==="task"){
     const key=id(request.id),expected=integer(request.expectedRevision,0,Number.MAX_SAFE_INTEGER);
     const row=db.prepare(taskSelect+" AND t.id=?").get(week,key);

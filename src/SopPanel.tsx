@@ -51,12 +51,49 @@ function DefinitionFields({value,onChange,metrics}:{
   </>;
 }
 
+const summaryFields=Object.entries(sopSummaryLabels) as [keyof SopSummaryText,string][];
+
+function SummaryComparison({current,latest,onApply,onCancel}:{
+  current:SopSummaryText;latest:SopSummaryText;onApply:(text:SopSummaryText)=>void;onCancel:()=>void;
+}){
+  const [choices,setChoices]=useState<Partial<SopSummaryText>>({});
+  const changed=summaryFields.filter(([key])=>current[key]!==latest[key]);
+  return <section className="sop-summary-comparison sop-edit" aria-label="比较总结更新">
+    <h4>比较现有正文与最新统计</h4>
+    <p>勾选需采用的最新内容，也可合并人工编辑。未勾选的字段保留现有正文，可能仍含旧统计。确认后才更新事实快照。</p>
+    {!changed.length&&<p>自动建议和现有正文一致，可确认更新事实引用。</p>}
+    {changed.map(([key,label])=><fieldset key={key}>
+      <legend>{label}</legend>
+      <div className="sop-notes">
+        <div><strong>现有正文</strong><p>{current[key]||"（空白）"}</p></div>
+        <div><strong>最新建议</strong><p>{latest[key]||"（空白）"}</p></div>
+      </div>
+      <label><input type="checkbox" aria-label={"采用最新"+label} checked={Object.hasOwn(choices,key)}
+        onChange={e=>{
+          const selected=e.target.checked;
+          setChoices(previous=>{
+            if(selected)return {...previous,[key]:latest[key]};
+            const retained={...previous};delete retained[key];return retained;
+          });
+        }}/>采用最新{label}</label>
+      {Object.hasOwn(choices,key)&&<label className="sop-merge-text">采用的正文
+        <textarea aria-label={"合并"+label} value={choices[key]} maxLength={12000}
+          onChange={e=>setChoices({...choices,[key]:e.target.value})}/></label>}
+    </fieldset>)}
+    <div className="schedule-buttons">
+      <button type="button" onClick={()=>onApply({...current,...choices})}>确认所选更新</button>
+      <button type="button" className="secondary" onClick={onCancel}>取消比较</button>
+    </div>
+  </section>;
+}
+
 export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:boolean;onNavigate:(target:SopLink)=>void}){
   const [week,setWeek]=useState(()=>mondayOf(today())),[selectedDay,setDay]=useState(today);
   const [section,setSection]=useState<"daily"|"template"|"summary">("daily");
   const [view,setView]=useState<SopWeek>(),[refresh,setRefresh]=useState(0);
   const [task,setTask]=useState<Editor>(),[template,setTemplate]=useState<TemplateEdit>();
   const [templateID,setTemplateID]=useState(""),[summary,setSummary]=useState<SummaryEdit>();
+  const [comparison,setComparison]=useState<SopDraft>();
   const [pending,setPending]=useState<SopChange>(),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
   const gate=useRef(false);
   const page=view?.week===week?view:undefined;
@@ -77,7 +114,7 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
   function changeWeek(date:string){
     if(!date||pending||busy)return;
     if(draftDirty&&!window.confirm("切换机构周会放弃当前未保存的输入。确定切换？"))return;
-    setTask(undefined);setTemplate(undefined);setTemplateID("");setSummary(undefined);
+    setTask(undefined);setTemplate(undefined);setTemplateID("");setSummary(undefined);setComparison(undefined);
     setWeek(mondayOf(date));setDay(date);setNotice("");
   }
   async function run<T>(action:()=>Promise<Result<T>>,accept:(value:T)=>void){
@@ -105,7 +142,7 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
       if(input.kind==="template"){setTemplate(undefined);setTemplateID("");}
       if(input.kind==="summary")setSummary(undefined);
       setRefresh(n=>n+1);
-      setNotice(input.kind==="enable"?"本周任务已启用。":"已保存。");
+      setNotice(input.kind==="enable"?"本周任务已启用。":input.kind==="supplement"?"已补入固定模板任务。":"已保存。");
     });
   }
   function editTemplate(){
@@ -137,6 +174,8 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
   const lock=busy||Boolean(pending);
   const templateRows=(template?.tasks??page?.template.tasks??[]).filter(row=>row.day===dayIndex);
   const currentSummary=page?.summaries[0];
+  const supplement=page?.enabled&&page.templateRevision===null&&week>=mondayOf(today())&&page.applicableTemplate.count>0
+    ? page.applicableTemplate:undefined;
   const stateLabel=(state:keyof typeof sopStates)=>sopStates[state];
   const finished=page?.tasks.filter(row=>row.state==="done").length??0;
   const total=page?.tasks.filter(row=>row.state!=="cancelled").length??0;
@@ -151,7 +190,10 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
       <button type="button" className="secondary" disabled={lock} onClick={()=>changeWeek(today())}>回到今天</button>
       <button type="button" className="secondary" disabled={lock} onClick={()=>changeWeek(shiftDate(selectedDay,7))}>下一周</button>
       <label>定位日期<input aria-label="定位机构周" type="date" value={selectedDay} disabled={lock} onChange={e=>changeWeek(e.target.value)}/></label>
-      {page&&!page.enabled&&<button type="button" disabled={lock} onClick={()=>submit({kind:"enable",week,requestId:crypto.randomUUID()})}>启用本周任务</button>}
+      {page&&!page.enabled&&<button type="button" disabled={lock} onClick={()=>{
+        if(!page.applicableTemplate.count&&!window.confirm("这周没有可用的模板任务。可先导入或启用固定模板。确定先启用空白周？"))return;
+        submit({kind:"enable",week,requestId:crypto.randomUUID()});
+      }}>启用本周任务</button>}
     </div>
     <div className="schedule-buttons sop-actions" aria-label="督学工作流功能">
       {([["daily","每日任务"],["template","固定模板"],["summary","周工作总结"]] as const).map(([key,label])=>
@@ -166,7 +208,14 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
     {!page&&<p className="muted">正在读取该周… <button type="button" className="secondary" onClick={()=>setRefresh(n=>n+1)}>重新读取</button></p>}
 
     {page&&section==="daily"&&<div className="sop-section">
-      {!page.enabled?<p className="muted">{page.template.revision?"启用后固定该周所用模板及任务。":"尚无固定模板，可先导入或建立模板，也可启用空白周添加临时任务。"}</p>:<>
+      {!page.enabled?<p className="muted">{page.applicableTemplate.count?"启用后固定该周所用模板及任务。":"本周优先导入或启用固定模板。也可确认启用空白周后添加临时任务。"}</p>:<>
+        {supplement&&<div className="sop-actions">
+          <p>本周尚未关联固定模板。可补入版本 {supplement.revision} 的 {supplement.count} 项任务，现有临时任务与执行记录保留。</p>
+          <button type="button" className="secondary" disabled={lock||Boolean(task)} onClick={()=>{
+            if(window.confirm("补入当前固定模板的任务，并保留现有临时任务与执行记录？"))
+              submit({kind:"supplement",week,templateRevision:supplement.revision,requestId:crypto.randomUUID()});
+          }}>补入模板任务</button>
+        </div>}
         <div className="sop-heading"><h3>{sopDays[dayIndex]}任务</h3>
           <button type="button" className="secondary" disabled={lock||Boolean(task)} onClick={()=>setTask({
             id:crypto.randomUUID(),revision:0,input:newSopTask(emptySopDefinition(),selectedDay),fixedMetrics:false,
@@ -287,20 +336,23 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
     {page&&section==="summary"&&<div className="sop-section">
       <div className="sop-heading"><h3>周工作总结</h3>
       <div className="schedule-buttons">
-        <button type="button" className="secondary" disabled={lock||!page.enabled} onClick={()=>void run(()=>api.sopDraft(week),value=>{
-          // Refresh references without erasing any work already typed into the editor.
-          setSummary({ ...value,revision:currentSummary?.revision??0,text:summary?.text??value.text });
+        <button type="button" className="secondary" disabled={lock||!page.enabled||Boolean(comparison)} onClick={()=>void run(()=>api.sopDraft(week),value=>{
+          if(summary)setComparison(value);
+          else setSummary({...value,revision:currentSummary?.revision??0});
         })}>{summary?"更新事实引用":"生成总结草稿"}</button>
         {currentSummary&&!summary&&<button type="button" className="secondary" disabled={lock}
           onClick={()=>setSummary(currentSummary)}>编辑最新总结</button>}
       </div></div>
       {!page.enabled&&<p className="muted">启用本周后可按本周保存的事实生成总结。</p>}
-      {summary&&<form className="sop-edit" onSubmit={e=>{e.preventDefault();submit({kind:"summary",week,expectedRevision:summary.revision,
+      {summary&&comparison&&<SummaryComparison current={summary.text} latest={comparison.text}
+        onApply={text=>{setSummary({...comparison,revision:summary.revision,text});setComparison(undefined);}}
+        onCancel={()=>setComparison(undefined)}/>}
+      {summary&&<form className="sop-edit" onSubmit={e=>{e.preventDefault();if(!comparison)submit({kind:"summary",week,expectedRevision:summary.revision,
         sourceDigest:summary.sourceDigest,text:summary.text,requestId:crypto.randomUUID()});}}>
-        <fieldset disabled={lock}><legend>可编辑总结</legend>
+        <fieldset disabled={lock||Boolean(comparison)}><legend>可编辑总结</legend>
           <p className="muted">引用 {summary.facts.tasks.length} 项本周任务、{summary.facts.sources.length} 条已有业务记录。</p>
           <div className="sop-notes">
-          {(Object.entries(sopSummaryLabels) as [keyof SopSummaryText,string][]).map(([key,label])=><label key={key}>{label}
+          {summaryFields.map(([key,label])=><label key={key}>{label}
             <textarea maxLength={12000} value={summary.text[key]} onChange={e=>setSummary({...summary,text:{...summary.text,[key]:e.target.value}})}/></label>)}
           </div>
           <button type="submit">保存总结新版本</button> <button type="button" className="secondary" onClick={()=>setSummary(undefined)}>放弃总结修改</button>

@@ -106,7 +106,7 @@ test("SOP summary uses only recorded facts, detects changes and preserves saved 
   const sources=[
     {kind:"work",id:randomUUID(),version:10,status:"done"},
     {kind:"attendance",id:randomUUID(),version:3},
-    {kind:"parent",id:randomUUID(),version:1},
+    {kind:"review",id:randomUUID(),version:1},
     {kind:"archive",id:randomUUID(),version:"a".repeat(64)},
   ];
   const [task]=f.view().tasks;
@@ -117,12 +117,12 @@ test("SOP summary uses only recorded facts, detects changes and preserves saved 
   assert.match(initial.text.completion,/未开始 1 项.*已完成 1 项/);
   assert.match(initial.text.workload,/已确认实际到课 1 次.*1 组到课记录待核对/);
   assert.match(initial.text.workload,/合成表格 2 份/);
-  assert.match(initial.text.feedback,/尚无/);
+  assert.match(initial.text.feedback,/1 份已确认/);
   assert.match(initial.text.documents,/合成成果已登记/);
   const save=request("summary",{week,expectedRevision:0,sourceDigest:initial.sourceDigest,text:{...initial.text,next:"合成下周计划"}});
   f.m1.saveSop(save,{week,sources,attendanceUnresolved:1});
   const saved=f.view().summaries[0];
-  const revised=[...sources,{kind:"parent",id:randomUUID(),version:2}];
+  const revised=[...sources,{kind:"work",id:randomUUID(),version:2}];
   f.m1.saveSop(save,{week,sources:revised,attendanceUnresolved:1});
   assert.throws(()=>f.m1.saveSop({...save,requestId:randomUUID(),expectedRevision:1},{week,sources:revised,attendanceUnresolved:1}),{code:"conflict"});
   const reread=readSopDraft(f.db,week,revised,1);
@@ -168,4 +168,56 @@ test("SOP writes and fixed references survive five-store SWBACK2, business expor
   assert.deepEqual(readSopWeek(db,week),original);
   const oldVersion=openM1(localDir(),16);
   try{assert.throws(()=>oldVersion.saveSop(enable(week)),{code:"invalid"});}finally{oldVersion.close();}
+});
+
+test("SOP parent summary reads actual concern and follow-up rows once and distinguishes cross-week resolution",t=>{
+  fixedClock(t);
+  const f=fixture(t);
+  const student=f.m1.createStudent({id:randomUUID(),alias:"合成家长来源",grade:"七年级",subjects:"数学",goal:"",notes:""});
+  const concern=(reportedOn)=>f.m1.createParentConcern({requestId:randomUUID(),studentId:student.id,reportedOn,role:"guardian",
+    category:"academic",concern:"合成诉求",nextOn:""});
+  const follow=(record,expectedRevision,followedOn,status)=>f.m1.appendParentFollowUp({
+    requestId:randomUUID(),studentId:student.id,concernId:record.requestId,expectedRevision,followedOn,status,note:"合成后续记录",nextOn:"",
+  });
+  const previous="2026-12-27", issue=concern(previous), current=concern(tuesday), initialOnly=concern(tuesday);
+  const old=follow(issue,0,previous,"in_progress"), resolved=follow(issue,1,week,"resolved");
+  const first=follow(current,0,tuesday,"resolved"), last=follow(current,1,tuesday,"in_progress");
+  follow(issue,2,following,"in_progress");
+  const draft=readSopDraft(f.db,week,[]);
+  assert.match(draft.text.parents,/首次诉求 2 项.*后续跟进 3 条.*涉及 2 项.*已解决 1 项/);
+  assert.doesNotMatch(draft.text.parents,/电话.*次/);
+  assert.deepEqual(draft.facts.sources.map(ref=>ref.id).sort(),
+    [current,initialOnly,resolved,first,last].map(ref=>ref.requestId).sort());
+  assert(!draft.facts.sources.some(ref=>ref.id===old.requestId));
+  assert.equal(draft.facts.sources.find(ref=>ref.id===resolved.requestId).parentRecord.concernId,issue.requestId);
+  assert.match(readSopDraft(f.db,following,[]).text.parents,/首次诉求 0 项.*后续跟进 1 条.*已解决 0 项/);
+});
+
+test("SOP supplements an enabled blank week at most once and retains manual tasks and history",t=>{
+  fixedClock(t,week);
+  const f=fixture(t),prior="2026-12-21";
+  const initial=enable(week);
+  f.m1.saveSop(initial);
+  f.m1.saveSop(enable(prior));
+  const manual=request("task",{week,id:randomUUID(),expectedRevision:0,
+    task:{...newSopTask({...emptySopDefinition(),title:"合成临时登记"},week),state:"active",notes:"人工记录",outcome:"已留依据"}});
+  f.m1.saveSop(manual);
+  const before=f.view();
+  assert.deepEqual(before.applicableTemplate,{revision:0,count:0});
+  f.m1.saveSop(template([item(),item({enabled:false})]));
+  assert.deepEqual(f.view().tasks,before.tasks);
+  assert.deepEqual(f.view().applicableTemplate,{revision:1,count:1});
+  const apply=request("supplement",{week,templateRevision:1});
+  f.m1.saveSop(apply);
+  const after=f.view();
+  assert.equal(after.templateRevision,1);
+  assert.deepEqual(after.tasks.filter(row=>row.origin==="manual"),before.tasks);
+  assert.equal(after.tasks.filter(row=>row.origin==="template").length,1);
+  f.m1.saveSop(initial);
+  f.m1.saveSop(apply);
+  f.m1.saveSop(request("supplement",{week,templateRevision:1}));
+  assert.deepEqual(f.view(),after);
+  assert.throws(()=>f.m1.saveSop(request("supplement",{week:prior,templateRevision:1})),{code:"invalid"});
+  assert.throws(()=>f.m1.saveSop(request("supplement",{week,templateRevision:2})),{code:"conflict"});
+  assert.deepEqual(f.view(prior).tasks,[]);
 });

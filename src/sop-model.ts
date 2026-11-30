@@ -68,6 +68,7 @@ export type SopSource = {
   id: string;
   version: number | string;
   status?: string;
+  parentRecord?: { type: "concern" | "followup"; concernId: string };
 };
 export interface SopFacts {
   week: string;
@@ -87,6 +88,7 @@ export interface SopWeek {
   week: string;
   enabled: boolean;
   templateRevision: number | null;
+  applicableTemplate: { revision: number; count: number };
   template: SopTemplate;
   tasks: SopTask[];
   summaries: SopSummary[];
@@ -96,6 +98,7 @@ type Request = { requestId: string };
 export type SopChange =
   | (Request & { kind: "template"; expectedRevision: number; effectiveWeek: string; tasks: SopTemplateTask[]; sourceSha256: string | null })
   | (Request & { kind: "enable"; week: string })
+  | (Request & { kind: "supplement"; week: string; templateRevision: number })
   | (Request & { kind: "task"; week: string; id: string; expectedRevision: number; task: SopTaskInput })
   | (Request & { kind: "summary"; week: string; expectedRevision: number; sourceDigest: string; text: SopSummaryText });
 
