@@ -33,3 +33,36 @@ test('weekly management filters 20 students and takes no actions merely by readi
  assert.equal(readWeeklyManagement(stores,f.m1.students(),{...earlier,status:'review'}).rows[0].review.outdated,true);
  assert.equal(stores.m1.prepare('SELECT count(*) AS n FROM learning_week_reviews').get().n,1);
 });
+
+test('grade and subject cohort shows recorded progress, weakness and pending checks only in scope',t=>{
+ const f=exportFixture(t,0,17);
+ const stores={m1:f.m1.protectionConnection(),ops:f.operations.protectionConnection(),work:f.work.protectionConnection()};
+ const student=(alias,grade,subjects)=>f.m1.createStudent({id:randomUUID(),alias,grade,subjects,goal:'',notes:''});
+ const target=student('合成七年级数学','初一','数学、英语');
+ student('合成同年级英语','七年级','英语');
+ student('合成不同年级数学','三年级','数学');
+ student('合成未知年级数学','未识别年级','数学');
+ const lesson={studentId:target.id,date:'2026-11-27',subject:'数学',content:'合成最新章节',completion:'partial',
+  mastery:'unassessed',tags:[],problem:'合成已登记薄弱内容',intervention:'',next:'',source:'other',
+  attendanceId:null,taskId:null,priorTaskId:null,planning:null};
+ f.m1.addQuickLesson(stores.ops,{...lesson,id:randomUUID(),date:'2026-11-24',content:'合成旧章节',problem:''});
+ f.m1.addQuickLesson(stores.ops,{...lesson,id:randomUUID()});
+ f.m1.addQuickLesson(stores.ops,{...lesson,id:randomUUID(),subject:'英语',content:'合成英语内容',problem:'英语观察'});
+ const unit={id:randomUUID(),studentId:target.id,requestId:randomUUID(),date:'2026-11-27',expectedRevision:0,
+  fields:{kind:'unit',subject:'数学',title:'合成单元',state:'learning',basis:'合成依据',planning:null}};
+ f.m1.saveLearningTracking(stores.work,unit);
+ f.m1.saveLearningTracking(stores.work,{...unit,id:randomUUID(),requestId:randomUUID(),
+  fields:{kind:'check',unitId:unit.id,scope:'合成待检',due:'2026-12-01',state:'pending',result:null,next:'',reminderId:null}});
+ const query={range:{from:'2026-11-23',to:'2026-11-29'},subject:'数学',grade:'7',lifecycle:'active',status:'all'};
+ const view=readWeeklyManagement(stores,f.m1.students(),query);
+ assert.deepEqual(view.grades.map(row=>row.key),['3','7','other']);
+ assert.deepEqual(view.rows.map(row=>row.studentId),[target.id]);
+ const [row]=view.rows;
+ assert.deepEqual(row.progress.map(item=>item.text),['数学 · 合成最新章节 · 部分完成']);
+ assert.deepEqual(row.weaknesses.map(item=>item.text),['合成已登记薄弱内容']);
+ assert.equal(row.units[0].text,'数学 · 合成单元 · 学习中');
+ assert.deepEqual(row.checks.map(item=>[item.id,item.date,item.text]),[[unit.id,'2026-12-01','待检测 · 合成待检']]);
+ assert.equal(readWeeklyManagement(stores,f.m1.students(),{...query,status:'checks'}).rows.length,1);
+ assert.equal(readWeeklyManagement(stores,f.m1.students(),{...query,grade:'other'}).rows[0].grade,'未识别年级');
+ assert.throws(()=>readWeeklyManagement(stores,f.m1.students(),{...query,grade:'07'}),/有效的年级/);
+});

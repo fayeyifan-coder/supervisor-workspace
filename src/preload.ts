@@ -74,6 +74,7 @@ const api: WorkspaceApi = {
   officeRestore:()=>ipcRenderer.invoke("b6:restore"),
   officeAttach:(id,mode)=>ipcRenderer.invoke("b6:attach",id,mode),
   copyOfficeFeedback: text => ipcRenderer.invoke("b6:copy-feedback",text),
+  copyTeachingSummary: text => ipcRenderer.invoke("v071:copy-teaching-summary",text),
   prepareOffice: input => ipcRenderer.invoke("b6:prepare-office",input),
   generateOffice: input => ipcRenderer.invoke("b6:generate-office",input),
   openOffice: (token,id) => ipcRenderer.invoke("b6:open-office",token,id),

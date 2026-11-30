@@ -16,6 +16,7 @@ export const channels = {
   officeOpenArchive:"b6:open-archive",officeHistory:"b6:history",officeBackup:"b6:backup",officeRestore:"b6:restore",officeAttach:"b6:attach",
   sopWeek:"b7a:week", sopSave:"b7a:save", sopDraft:"b7a:draft", sopImport:"b7a:import", sopExport:"b7a:export",
   copyOfficeFeedback: "b6:copy-feedback",
+  copyTeachingSummary: "v071:copy-teaching-summary",
   prepareOffice: "b6:prepare-office", generateOffice: "b6:generate-office", openOffice: "b6:open-office",
   studentRecordVersion: "mvp:student-record-version",
   studentRecords: "mvp:student-records",
@@ -286,6 +287,7 @@ export interface WorkspaceApi {
   officeRestore():Promise<Result<{records:number;templates:number;excludedPending:number}|null>>;
   officeAttach(id:string,mode:"final"|"relink"):Promise<Result<true|null>>;
   copyOfficeFeedback(text:string):Promise<Result<null>>;
+  copyTeachingSummary(text:string):Promise<Result<null>>;
   openOffice(token:string, id:string):Promise<Result<null>>;
   studentRecordVersion(): Promise<Result<number>>;
   studentRecords(kind: StudentRecordKind, studentId: string): Promise<Result<StudentRecordView>>;

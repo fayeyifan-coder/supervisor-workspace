@@ -876,11 +876,13 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     if(!isTrusted(event,window))throw new WorkspaceFault("conflict","工作窗口已变化，请重新预览。");
     return office.generate(raw,parent,exportForbiddenRoots());
   }));
-  handle(channels.copyOfficeFeedback,(event,value:unknown)=>protect(event,async()=>{
-    if(typeof value!=="string"||!value.trim()||value.length>500||value.includes("\0"))throw new WorkspaceFault("invalid","请输入有效的反馈初稿。");
+  function copyLocalText(value:unknown,max:number,message:string){
+    if(typeof value!=="string"||!value.trim()||value.length>max||value.includes("\0"))throw new WorkspaceFault("invalid",message);
     clipboard.writeText(value);
     return null;
-  }));
+  }
+  handle(channels.copyOfficeFeedback,(event,value:unknown)=>protect(event,async()=>copyLocalText(value,500,"请输入有效的反馈初稿。")));
+  handle(channels.copyTeachingSummary,(event,value:unknown)=>protect(event,async()=>copyLocalText(value,256*1024,"教学摘要为空或过长，请缩小筛选范围。")));
   handle(channels.openOffice,(event,token:unknown,id:unknown)=>protect(event,async()=>{
     const path=await office.file(token,id);
     if(await shell.openPath(path))throw new WorkspaceFault("failed","无法打开生成的文件，请检查本机 Excel 或 WPS。");

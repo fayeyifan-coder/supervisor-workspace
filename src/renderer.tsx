@@ -28,7 +28,9 @@ import { StudentLifecyclePanel } from "./StudentLifecyclePanel";
 import { StudentOverview } from "./StudentOverview";
 import { lifecycleLabels, type LifecycleChange, type LifecycleStatus } from "./student-lifecycle";
 import { studentRecordDefinitions, type StudentRecordKind } from "./student-records";
-import { TeachingOfficePanel } from "./TeachingOfficePanel";
+import { TeachingOfficePanel, type OfficeSection } from "./TeachingOfficePanel";
+import { SopPanel } from "./SopPanel";
+import { gradeKey, groupByGrade, type GradeKey } from "./grade-groups";
 import type { SopLink } from "./sop-model";
 import "./styles.css";
 
@@ -156,13 +158,15 @@ function App() {
   }, [api]);
   const [students, setStudents] = useState<Student[]>();
   const [scheduleEnabled, setScheduleEnabled] = useState<boolean>();
-  const [page, setPage] = useState<"schedule" | "board" | "group-attendance" | "students" | "plan-board" | "learning-board" | "teaching-office">("schedule");
+  const [page, setPage] = useState<"schedule" | "board" | "group-attendance" | "students" | "plan-board" | "learning-board" | "teaching-office" | "sop">("schedule");
+  const [officeSection,setOfficeSection]=useState<{section:OfficeSection}>();
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [protectionBusy, setProtectionBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [studentFilter, setStudentFilter] = useState("");
   const [groupStudent,setGroupStudent]=useState<string>();
   const [rosterStatus, setRosterStatus] = useState<LifecycleStatus | "all">("active");
+  const [collapsedGrades,setCollapsedGrades]=useState<Set<GradeKey>>(()=>new Set());
   const [learning, setLearning] = useState<LearningDayInput & { focusTaskId?: string }>();
   const learningLeaveGuard = useRef<() => boolean>(null);
   const attendance = useTodayAttendance(api, scheduleEnabled === true);
@@ -233,7 +237,7 @@ function App() {
     api.studentRecordVersion().then(result => {
       if (current && result.ok) {
         setStudentRecordVersion(result.value);
-        if(result.value>=17)setPage(old=>old==="schedule"?"group-attendance":old);
+        if(result.value>=17)setPage(old=>old==="schedule"?"sop":old);
       }
     }).catch(() => {});
     api.parentFollowUpAvailable().then(result => {
@@ -249,7 +253,8 @@ function App() {
       if (!current) return;
       if (!result.ok) { setListError(result.message); return; }
       setStudents(result.value);
-      setActiveId(previous => result.value.some(student => student.id === previous) ? previous : result.value.find(student => (student.lifecycleStatus ?? "active") === "active")?.id);
+      setActiveId(previous => result.value.some(student => student.id === previous) ? previous :
+        groupByGrade(result.value.filter(student=>(student.lifecycleStatus??"active")==="active"))[0]?.students[0].id);
     }).catch(() => { if (current) setListError("无法读取本地档案，请重试。"); });
     return () => { current = false; };
   }, [api, listRefresh]);
@@ -334,6 +339,14 @@ function App() {
   }
 
   const active = students?.find(student => student.id === activeId);
+  const activeGrade=active&&gradeKey(active.grade);
+  useEffect(()=>{
+    if(!activeGrade)return;
+    setCollapsedGrades(previous=>{
+      if(!previous.has(activeGrade))return previous;
+      const next=new Set(previous);next.delete(activeGrade);return next;
+    });
+  },[activeGrade,activeId]);
   const visibleHistory = history?.studentId === active?.id && history?.refresh === historyRefresh ? history : undefined;
   const locked = busy || pending !== undefined;
   const editorBusy = queueEdit.busy || reviewEdit.busy || unitEdit.busy || planEdit.busy || lifecycleBusy || growthBusy || studentEditBusy || parentFollowUpBusy || Object.values(recordActivity).some(activity => activity.busy);
@@ -350,6 +363,7 @@ function App() {
   });
   const showStudentForm = students && (creating || students.length === 0);
   const rosterStudents = students?.filter(student => rosterStatus === "all" || (student.lifecycleStatus ?? "active") === rosterStatus);
+  const rosterGroups=groupByGrade(rosterStudents??[]);
 
   function canLeaveStudentDrafts(): boolean {
     if (editorBusy) return false;
@@ -454,6 +468,10 @@ function App() {
     if(target==="plan"){navigate("plan-board");return;}
     if(target==="review"){navigate("learning-board");return;}
     if(target==="attendance"){setGroupStudent(undefined);navigate("group-attendance");return;}
+    if(target==="office"||target==="signin"||target==="archive"){
+      setOfficeSection({section:target==="office"?"generate":target});
+      navigate("teaching-office");return;
+    }
     if(target==="parent"||target==="work"){
       navigate("students");
       if(target==="parent"&&active)setWeekJump(old=>({studentId:active.id,section:"parent",sequence:(old?.sequence??0)+1}));
@@ -464,13 +482,20 @@ function App() {
   return <main className="shell" data-ui>
     <header className="masthead">
       <div className="brand"><span className="brand-mark" aria-hidden="true" /><strong>督学工作台</strong></div>
-      <nav className="schedule-heading-actions workspace-navigation" aria-label="工作台">
+      <div className="workspace-navigation">
         <span className="scope">{workspaceInfo?.mode === "production" ? "正式档案 · 本机离线" :
           workspaceInfo?.mode === "synthetic" ? "合成验收 · 仅用虚构学生" : "档案模式待确认"}</span>
-        <button className="secondary" type="button" aria-expanded={protectionOpen} aria-controls="data-export-center"
-          disabled={protectionBusy || exportBusy} onClick={() => setProtectionOpen(open => !open)}>数据导出与备份</button>
+        <nav className="workspace-primary" aria-label="高频工作">
+        {studentRecordVersion>=17&&students&&<button type="button" className="secondary" aria-current={page==="sop"?"page":undefined}
+          disabled={locked||editorBusy||intakeOpen} onClick={()=>navigate("sop")}>督学工作流 SOP</button>}
+        {scheduleEnabled&&studentRecordVersion>=17&&<button type="button" className="secondary" aria-current={page==="group-attendance"?"page":undefined}
+          disabled={!students||locked||editorBusy||intakeOpen} onClick={()=>{setGroupStudent(undefined);navigate("group-attendance");}}>今日到课</button>}
         {studentRecordVersion>=16&&students&&<button type="button" className="secondary" aria-current={page==="teaching-office"?"page":undefined}
           disabled={locked||editorBusy||intakeOpen} onClick={()=>navigate("teaching-office")}>教学办公</button>}
+        {scheduleEnabled&&<button className="secondary" type="button" aria-current={showingWorkspace ? "page" : undefined}
+          disabled={!students||locked||editorBusy||intakeOpen} onClick={()=>navigate("students")}>学生档案</button>}
+        </nav>
+        <nav className="workspace-secondary" aria-label="其他业务">
         {studentRecordVersion>=16&&students&&<button type="button" className="secondary" aria-current={page==="learning-board"&&!learning?"page":undefined}
           disabled={locked||editorBusy||intakeOpen} onClick={()=>navigate("learning-board")}>学习管理总览</button>}
         {studentRecordVersion>=13&&students&&<button type="button" className="secondary" aria-current={page==="plan-board"&&!learning?"page":undefined}
@@ -478,19 +503,21 @@ function App() {
         {studentRecordVersion >= 11 && students && <button type="button" className="secondary" disabled={locked || editorBusy || intakeOpen}
           onClick={()=>setPlanImportOpen(true)}>导入 Word 规划</button>}
         {scheduleEnabled && <>
-          {studentRecordVersion>=17&&<button type="button" className="secondary" aria-current={page==="group-attendance"?"page":undefined}
-            disabled={!students||locked||editorBusy||intakeOpen} onClick={()=>{setGroupStudent(undefined);navigate("group-attendance");}}>今日到课</button>}
           <button className="secondary" type="button" ref={scheduleNav} aria-current={page === "schedule" && !learning ? "page" : undefined}
             disabled={!students || locked || editorBusy || intakeOpen} onClick={() => navigate("schedule")}>{studentRecordVersion>=17?"精确排课":"全局总课表"}</button>
           {studentRecordVersion<17&&<button className="secondary" type="button" aria-current={page === "board" && !learning ? "page" : undefined}
             disabled={!students || locked || editorBusy || intakeOpen} onClick={() => navigate("board")}>今日到校看板</button>}
-          <button className="secondary" type="button" aria-current={showingWorkspace ? "page" : undefined}
-            disabled={!students || locked || editorBusy || intakeOpen} onClick={() => navigate("students")}>学生档案</button>
         </>}
-      </nav>
+        <button className="secondary" type="button" aria-expanded={protectionOpen} aria-controls="data-export-center"
+          disabled={protectionBusy || exportBusy} onClick={() => setProtectionOpen(open => !open)}>数据导出与备份</button>
+        </nav>
+      </div>
     </header>
     {studentRecordVersion>=16&&students&&<div hidden={page!=="teaching-office"}><TeachingOfficePanel api={api} students={students}
-      sopEnabled={studentRecordVersion>=17} visible={page==="teaching-office"} onSopNavigate={followSopLink}/></div>}
+      requestedSection={officeSection}/></div>}
+    {studentRecordVersion>=17&&students&&<div className="schedule-page" hidden={page!=="sop"||Boolean(learning)}>
+      <SopPanel api={api} visible={page==="sop"&&!learning} onNavigate={followSopLink}/>
+    </div>}
     {planImportOpen&&students&&<StudyPlanImportPanel api={api} students={students} onClose={()=>setPlanImportOpen(false)}
       onSaved={()=>setPlanRefresh(value=>value+1)} />}
     {workspaceInfo?.capacity&&workspaceInfo.capacity.stores.some(store=>store.bytes>=workspaceInfo.capacity!.warning)&&
@@ -562,20 +589,27 @@ function App() {
             const filtered = students?.filter(student => status === "all" || (student.lifecycleStatus ?? "active") === status);
             if (!creating && filtered?.some(student => student.id === activeId)) { setRosterStatus(status); return; }
             if (!canLeaveStudentDrafts()) return;
-            setRosterStatus(status); setActiveId(filtered?.[0]?.id); setCreating(false); setNotice(undefined);
+            setRosterStatus(status); setActiveId(groupByGrade(filtered??[])[0]?.students[0].id); setCreating(false); setNotice(undefined);
           }}>
             {(Object.keys(lifecycleLabels) as LifecycleStatus[]).map(status => <option key={status} value={status}>{lifecycleLabels[status]}</option>)}
             <option value="all">全部状态</option>
           </select>
         </label>}
         {students?.length !== 0 && rosterStudents?.length === 0 && <p className="muted">当前状态下没有学生档案。</p>}
-        <ul className="student-list">{rosterStudents?.map(student => <li key={student.id}>
+        <div className="roster-grade-groups">{rosterGroups.map(group=><section key={group.key} className="roster-grade">
+          <h3><button type="button" className="secondary roster-grade-heading" aria-expanded={!collapsedGrades.has(group.key)}
+            aria-controls={"roster-grade-"+group.key} onClick={()=>setCollapsedGrades(previous=>{
+              const next=new Set(previous);
+              if(next.has(group.key))next.delete(group.key);else next.add(group.key);
+              return next;
+            })}>{group.label}<span>{group.students.length} 人</span></button></h3>
+          <ul id={"roster-grade-"+group.key} className="student-list" hidden={collapsedGrades.has(group.key)}>{group.students.map(student => <li key={student.id}>
           <button disabled={locked || editorBusy || intakeOpen} aria-pressed={!creating && student.id === activeId} onClick={() => {
             if (student.id === activeId && !creating) return;
             if (!canLeaveStudentDrafts()) return;
             setActiveId(student.id); setCreating(false); setNotice(undefined);
           }}><strong>{student.alias}</strong><span>{student.grade} · {student.subjects}{rosterStatus === "all" && student.lifecycleStatus && ` · ${lifecycleLabels[student.lifecycleStatus]}`}</span></button>
-        </li>)}</ul>
+        </li>)}</ul></section>)}</div>
       </aside>
       <div className="detail">
         {notice && <div className={"notice " + notice.type} role={notice.type === "failure" ? "alert" : "status"}>

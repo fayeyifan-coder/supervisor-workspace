@@ -7,11 +7,11 @@ const {mondayOf,shanghaiParts,shiftDate}=require("../build/schedule-calendar.js"
 const {validateProtection}=require("../build/offline-protection.js");
 
 module.exports=async function acceptSop({main,ui,api,ok,wait,click,profileShot,E,output,reopen,activateSyntheticRecovery}){
-  assert.equal(await main(E+".app.getVersion()"),"0.7.0");
+  assert.equal(await main(E+".app.getVersion()"),require("../package.json").version);
   assert.equal(ok(await api("workspaceInfo")).mode,"synthetic");
   const today=shanghaiParts(Date.now()).date, week=mondayOf(today), tuesday=shiftDate(week,1);
   const next=shiftDate(week,7);
-  const show=async()=>{await click("教学办公","nav button");await click("督学工作流 SOP",".office-nav button");};
+  const show=()=>click("督学工作流 SOP","nav button");
   const picker=(path,save=false)=>main(E+".dialog."+(save?"showSaveDialog":"showOpenDialog")+"=async()=>("+
     JSON.stringify({canceled:false,filePath:path,filePaths:[path]})+");true");
   const fill=(label,value)=>ui(`(()=>{
@@ -37,7 +37,7 @@ module.exports=async function acceptSop({main,ui,api,ok,wait,click,profileShot,E
     notes:"归档检查",nextStep:""}));
   ok(await api("setWorkItemStatus",work.id,"done"));
   await show();
-  assert.equal(await ui('document.querySelectorAll(".office-nav button").length'),4);
+  assert.equal(await ui('document.querySelectorAll(".office-nav button").length'),3);
   await click("固定模板",".sop button");await selectDay(1);
   await picker(templatePath);
   await click("导入本机模板",".sop button");

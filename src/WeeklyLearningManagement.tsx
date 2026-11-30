@@ -3,6 +3,8 @@ import type {WorkspaceApi} from "./contracts";
 import type {WeeklyManagementQuery,WeeklyManagementRow,WeeklyManagementView} from "./learning-week-overview";
 import {WeeklyReviewPanel} from "./WeeklyReviewPanel";
 import {mondayOf,shanghaiParts,shiftDate} from "./schedule-calendar";
+import {gradeLabel,type GradeKey} from "./grade-groups";
+import {CopyGradeSummary} from "./CopyGradeSummary";
 
 export type LearningJump={kind:"student"|"history"|"plan"|"score"|"unit"|"task"|"visit"|"work";id?:string;attendanceId?:string|null;revision?:number};
 const life={active:"正常跟进",paused:"暂停学习",archived:"已归档",all:"全部"};
@@ -10,6 +12,10 @@ const statuses={all:"全部",missing:"到课待登记",unfinished:"未完成或�
 const reviewLabels={missing:"尚未建立",draft:"草稿",confirmed:"已确认"};
 const thisMonday=()=>mondayOf(shanghaiParts(Date.now()).date);
 const week=(monday:string)=>({from:monday,to:shiftDate(monday,6)});
+const teachingSections=[
+ ["progress","最近实际学习与进度"],["units","单元状态（截至期末）"],["pending","待完成计划任务"],
+ ["unfinished","未完成或跳过"],["weaknesses","已记录薄弱内容"],["checks","待检测与复测"],
+] as const;
 
 export function WeeklyLearningManagement({api,refresh,visible,onJump,onDraft}:{api:WorkspaceApi;refresh:number;visible:boolean;
  onJump:(studentId:string,target:LearningJump,trigger:HTMLButtonElement)=>void;onDraft:(dirty:boolean,busy:boolean)=>void}){
@@ -26,6 +32,13 @@ export function WeeklyLearningManagement({api,refresh,visible,onJump,onDraft}:{a
   return()=>{alive=false;};
  },[api,visible,key,query,reload,refresh]);
  const view=loaded?.key===key?loaded.view:undefined;
+ const grades=loaded?.view.grades??[];
+ const copyText=query.grade&&query.subject&&view?.rows.length?[
+  gradeLabel(query.grade)+" · "+query.subject+" · 学习管理",
+  view.range.from+" 至 "+view.range.to,
+  ...view.rows.flatMap(row=>["",row.alias,...teachingSections.flatMap(([field,label])=>
+   row[field].map(item=>[label,item.date,item.text].filter(Boolean).join(" · "))),...(!teachingSections.some(([field])=>row[field].length)?["当前范围尚无相应登记。"]:[])]),
+ ].join("\n"):"";
  function change(next:Partial<WeeklyManagementQuery>){
   if(busy||dirty&&!window.confirm("更改范围后将关闭当前未保存的复盘。"))return;
   setSelected(undefined);setQuery(previous=>({...previous,...next}));
@@ -46,6 +59,10 @@ export function WeeklyLearningManagement({api,refresh,visible,onJump,onDraft}:{a
   <div className="schedule-fields panel">
    <label>复盘起日<input type="date" value={query.range.from} onChange={event=>change({range:{...query.range,from:event.target.value}})}/></label>
    <label>复盘止日<input type="date" value={query.range.to} onChange={event=>change({range:{...query.range,to:event.target.value}})}/></label>
+   <label>年级<select value={query.grade??""} onChange={event=>change({grade:event.target.value as GradeKey|"",subject:""})}>
+    <option value="">全部年级</option>{grades.map(({key,label})=><option key={key} value={key}>{label}</option>)}
+    {query.grade&&!grades.some(option=>option.key===query.grade)&&<option value={query.grade}>{gradeLabel(query.grade)}</option>}
+   </select></label>
    <label>学科<select value={query.subject} onChange={event=>change({subject:event.target.value})}><option value="">全部学科</option>
     {[...new Set([...(loaded?.view.subjects??[]),...(query.subject?[query.subject]:[])])].map(subject=><option key={subject}>{subject}</option>)}</select></label>
    <label>跟进状态<select value={query.lifecycle} onChange={event=>change({lifecycle:event.target.value as WeeklyManagementQuery["lifecycle"]})}>
@@ -56,6 +73,7 @@ export function WeeklyLearningManagement({api,refresh,visible,onJump,onDraft}:{a
   {error&&<p role="alert">{error}</p>}
   {!error&&!view&&<p role="status">{query.range.from&&query.range.to?"正在读取…":"请选择完整复盘日期。"}</p>}
   {view&&<>
+   <CopyGradeSummary key={key} api={api} text={copyText}/>
    <p className="muted">{view.rows.length} 名学生 · 实际到课 {view.attendanceStudents} 人 / {view.visits} 人次。到课以签到为准，登记按实际到课身份核对。</p>
    {view.rows.length===0&&<p>当前范围没有符合条件的学生。</p>}
    <ul className="study-board-rows">{view.rows.map(row=><li className="panel" key={row.studentId}>
@@ -67,9 +85,9 @@ export function WeeklyLearningManagement({api,refresh,visible,onJump,onDraft}:{a
      {row.planRef&&<button type="button" className="secondary" onClick={event=>onJump(row.studentId,{kind:"plan",id:row.planRef!.planId,revision:row.planRef!.revision},event.currentTarget)}>查看规划版本</button>}
      {row.scoreId&&<button type="button" className="secondary" onClick={event=>onJump(row.studentId,{kind:"score",id:row.scoreId},event.currentTarget)}>查看实际成绩</button>}
     </div>
-    {Object.entries({missing:"到课待登记",unfinished:"未完成或跳过",checks:"待检测与复测",sources:"规划来源待核对",followUps:"后续跟进"}).map(([name,label])=>{
-     const items=row[name as "missing"|"unfinished"|"checks"|"sources"|"followUps"];
-     return items.length>0&&<details key={name}><summary>{label}（{items.length}）</summary><ul>{items.map((item,index)=><li key={item.id+"-"+index}>
+    {[...teachingSections,["missing","到课待登记"],["sources","规划来源待核对"],["followUps","后续跟进"]].map(([name,label])=>{
+     const items=row[name as typeof teachingSections[number][0]|"missing"|"sources"|"followUps"];
+     return items.length>0&&<details key={name} open={Boolean(query.grade&&query.subject&&teachingSections.some(([section])=>section===name))||undefined}><summary>{label}（{items.length}）</summary><ul>{items.map((item,index)=><li key={item.id+"-"+index}>
       <button type="button" className="schedule-profile-link" onClick={event=>onJump(row.studentId,item,event.currentTarget)}>{item.date&&item.date+" · "}{item.text}</button>
      </li>)}</ul></details>;
     })}

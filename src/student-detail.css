@@ -52,9 +52,13 @@
 .parent-concern-list .secondary { margin-top: 10px; }
 .parent-concern-text { margin-top: 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .parent-follow-up code { overflow-wrap: anywhere; }
+.roster-grade h3 { margin: 6px 0 0; }
+.roster-grade-heading { width: 100%; display: flex; justify-content: space-between; text-align: left; }
+.roster-grade-heading span { color: var(--quiet); font-weight: normal; }
+.roster-grade .student-list[hidden] { display: none; }
 
 @media (max-width: 650px) {
-  .roster .student-list { max-height: 172px; overflow-y: auto; }
+  .roster-grade-groups { max-height: 210px; overflow-y: auto; }
   .student-detail-nav { gap: 4px; }
   .student-detail-nav button { padding-inline: 8px; }
 }

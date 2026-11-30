@@ -1,6 +1,6 @@
 .sop{margin-top:1rem}
 .sop-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.7rem}
-.sop-heading h2,.sop-heading h3{margin:.2rem 0}
+.sop-heading h1,.sop-heading h3{margin:.2rem 0}
 .sop-heading p{margin:.25rem 0}
 .sop-progress{font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .sop-progress strong{font-size:1.2rem}

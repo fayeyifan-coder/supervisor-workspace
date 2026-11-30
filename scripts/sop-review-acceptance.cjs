@@ -12,7 +12,7 @@ module.exports=async function reviewSop({main,ui,api,ok,wait,click,profileShot,E
   const view=async (start=week)=>ok(await api("sopWeek",start));
   const source=async ()=>ok(await api("sopDraft",week));
   const save=async (fields)=>ok(await api("sopSave",{requestId:randomUUID(),...fields}));
-  const show=async()=>{await click("教学办公","nav button");await click("督学工作流 SOP",".office-nav button");};
+  const show=()=>click("督学工作流 SOP","nav button");
   const textOf=label=>ui(`[...document.querySelectorAll(".sop-edit label")].find(label=>label.firstChild?.textContent.trim()===${JSON.stringify(label)})?.querySelector("textarea")?.value`);
   const fill=(label,value)=>ui(`(()=>{
     const t=[...document.querySelectorAll(".sop-edit label")].find(label=>label.firstChild?.textContent.trim()===${JSON.stringify(label)})?.querySelector("textarea");

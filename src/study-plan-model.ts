@@ -42,6 +42,6 @@ export interface PlanBoardRow {
  studentId:string;alias:string;grade:string;lifecycle:"active"|"paused"|"archived";status:"active"|"missing"|"review"|"history";
  imported:number;plans:number;subjects:string[];reviewLinks:number;
  today:{id:string;title:string;revision:number;subjects:string[];undated:number;unassigned:number}[];
- pending:{id:string;title:string}[];week:PlanBoardEntry[];month:PlanBoardEntry[];
+ pending:{id:string;title:string;subjects:string[]}[];week:PlanBoardEntry[];month:PlanBoardEntry[];
 }
 export interface PlanBoardData {date:string;weekFrom:string;weekTo:string;monthFrom:string;monthTo:string;rows:PlanBoardRow[]}

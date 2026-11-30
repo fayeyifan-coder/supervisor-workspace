@@ -7,12 +7,13 @@ const {mondayOf,shanghaiParts,weekday}=require("../build/schedule-calendar.js");
 const {validateProtection}=require("../build/offline-protection.js");
 
 module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,profileShot,E,output,reopen,activateSyntheticRecovery}){
+ const reopenAttendance=async()=>{await reopen();await click("今日到课","nav button");};
  const day=shanghaiParts(Date.now()).date, monday=mondayOf(day), dow=weekday(day);
  const slot=dow===0||dow===6?"am":"day";
  const students=[];
  for(let i=1;i<=20;i++) students.push(ok(await api("createStudent",{id:randomUUID(),alias:"合成到课学生"+String(i).padStart(2,"0"),
   grade:"七年级",subjects:"数学",goal:"",notes:""})));
- await reopen();
+ await reopenAttendance();
  const ids=students.map(s=>s.id),roster=Object.fromEntries(["tue","wed","thu","fri","sat-am","sat-pm","sun-am","sun-pm"].map(key=>[key,ids]));
  const changes=async commands=>ok(await api("changeGroupedAttendance",commands)).map(ok);
  await changes([{kind:"template",requestId:randomUUID(),expectedRevision:0,effectiveWeek:monday,roster}]);
@@ -47,7 +48,7 @@ module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,p
  const preview=ok(await api("prepareBusinessExport",{includeSourceText:false}));
  assert.equal(preview.tables.length,47);
  ok(await api("cancelBusinessExport",preview.token));
- await reopen();
+ await reopenAttendance();
  const after=ok(await api("groupedAttendanceStats",day,day));
  assert.equal(after.count,20);
  assert.equal(after.studySeconds,19*7200+4500);
@@ -76,7 +77,7 @@ module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,p
  const payload=JSON.stringify(batch), sha256=createHash("sha256").update(payload).digest("hex")+"\n";
  const journal=join(isolated.location,"group-attendance-batch-v2.json");
  fs.writeFileSync(journal,JSON.stringify({payload,sha256}),{flag:"wx"});
- await reopen();
+ await reopenAttendance();
  assert.deepEqual(ok(await api("groupedAttendancePending")).receipts,["committed","uncommitted"]);
  await wait(()=>ui('document.querySelector(".group-attendance").innerText.includes("已提交 1 项 · 未提交 1 项")'),"receipt recovery status");
  await profileShot("batch7b-journal-recovery.png");
@@ -85,7 +86,7 @@ module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,p
  assert.equal(ok(await api("groupedAttendancePending")).kind,"empty");
  const legacyGuard=join(isolated.location,"group-attendance-request.guard");
  fs.writeFileSync(legacyGuard,sha256,{flag:"wx"});
- await reopen();
+ await reopenAttendance();
  assert.deepEqual(ok(await api("groupedAttendancePending")),{kind:"damaged",canVerifyOriginal:true});
  await rejected();
  const original=join(output,"synthetic-original-batch.json");
@@ -97,7 +98,7 @@ module.exports=async function acceptGroupAttendance({main,ui,api,ok,wait,click,p
  assert.deepEqual(ok(await api("groupedAttendance",monday)).visits,saved);
  assert.equal(ok(await api("groupedAttendancePending")).kind,"empty");
  assert(fs.readdirSync(isolated.location).some(x=>x.startsWith("group-attendance-evidence-legacy-guard-")));
- await reopen();
+ await reopenAttendance();
  await picker(output);
  const recoveredBackup=ok(await api("exportProtection"));
  const recoveredExport=ok(await api("prepareBusinessExport",{includeSourceText:false}));

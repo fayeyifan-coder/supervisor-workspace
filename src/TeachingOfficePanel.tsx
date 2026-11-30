@@ -1,7 +1,5 @@
 import {useEffect,useState} from "react";
 import { SigninSheetPanel } from "./SigninSheetPanel";
-import { SopPanel } from "./SopPanel";
-import type {SopLink} from "./sop-model";
 import type {Student,WorkspaceApi} from "./contracts";
 import {mondayOf,shanghaiParts,shiftDate,studyHours} from "./schedule-calendar";
 import {officeTitles} from "./teaching-office-model";
@@ -10,12 +8,13 @@ import type {OfficeKind,ManualMetric,Metric,OfficeEdit,OfficeGenerated,OfficeIte
 const metrics:Record<Metric,string>={duration:"章节用时",before:"学前正答率",after:"学后正答率",health:"健康度",progress:"当日进度完成率",effective:"有效占比"};
 const fallback=(item:OfficeItem):OfficeEdit=>({id:item.id,evaluation:item.evaluations,issues:item.issues,next:item.next,metrics:[],feedback:item.feedback});
 
-export function TeachingOfficePanel({api,students,sopEnabled,visible,onSopNavigate}:{
- api:WorkspaceApi;students:Student[];sopEnabled:boolean;visible:boolean;onSopNavigate:(target:SopLink)=>void;
+export type OfficeSection="generate"|"signin"|"archive";
+export function TeachingOfficePanel({api,students,requestedSection}:{
+ api:WorkspaceApi;students:Student[];requestedSection?:{section:OfficeSection};
 }){
  const monday=mondayOf(shanghaiParts(Date.now()).date);
  const [range,setRange]=useState({from:monday,to:shiftDate(monday,6)}),[period,setPeriod]=useState("natural");
- const [mode,setMode]=useState<"generate"|"signin"|"archive"|"sop">("generate");
+ const [mode,setMode]=useState<OfficeSection>("generate");
  const [history,setHistory]=useState<OfficeArchiveView>();
  const [kind,setKind]=useState<OfficeKind>("progress"),[month,setMonth]=useState(shanghaiParts(Date.now()).date.slice(0,7));
  const [scope,setScope]=useState("active"),[ids,setIds]=useState<string[]>([]),[source,setSource]=useState<OfficeSource>("prefer-confirmed");
@@ -32,6 +31,7 @@ export function TeachingOfficePanel({api,students,sopEnabled,visible,onSopNaviga
  const isLocked=(id:string)=>Boolean(outcomeFor(id)?.archiveId&&!versions[unit(id)]);
  const confirmed=item&&outcomeFor(item.id),generated=Boolean(item&&isLocked(item.id));
  const dirty=Object.keys(edits).some(id=>!isLocked(id))||Object.keys(versions).length>0||metric.value!==""||metric.source!=="";
+ useEffect(()=>{if(requestedSection){setMode(requestedSection.section);setNotice("");}},[requestedSection]);
  useEffect(()=>{if(mode==="archive")void fetchHistory();},[mode]);
  async function fetchHistory(){
   setBusy(true);
@@ -99,16 +99,10 @@ export function TeachingOfficePanel({api,students,sopEnabled,visible,onSopNaviga
   try{const result=await api.openOffice(preview.token,id);if(!result.ok)setNotice(result.message);}
   catch{setNotice("无法打开文档。");}
  }
- function followSop(target:SopLink){
-  if(target==="signin"||target==="archive"){setMode(target);return;}
-  if(target==="office"){setMode("generate");return;}
-  onSopNavigate(target);
- }
  return <section className="schedule-page teaching-office" aria-label="教学办公" data-profile-switch-draft={dirty||busy?"":undefined}>
   <header className="schedule-heading"><div><h1>教学办公中心</h1><p className="muted">校对、生成与本机归档</p></div></header>
-  <div className="schedule-buttons office-nav" aria-label="教学办公功能">{([["generate","生成教学文档"],["signin","生成签到表"],["archive","文档归档与备份"],["sop","督学工作流 SOP"]] as const).filter(([key])=>key!=="sop"||sopEnabled).map(([key,title])=><button key={key} className="secondary" type="button" disabled={busy} aria-pressed={mode===key} onClick={()=>{setMode(key);setNotice("");}}>{title}</button>)}</div>
+  <div className="schedule-buttons office-nav" aria-label="教学办公功能">{([["generate","生成教学文档"],["signin","生成签到表"],["archive","文档归档与备份"]] as const).map(([key,title])=><button key={key} className="secondary" type="button" disabled={busy} aria-pressed={mode===key} onClick={()=>{setMode(key);setNotice("");}}>{title}</button>)}</div>
   {notice&&<p role="status">{notice}</p>}
-  {sopEnabled&&<div hidden={mode!=="sop"}><SopPanel api={api} visible={visible&&mode==="sop"} onNavigate={followSop}/></div>}
   <div hidden={mode!=="signin"}><SigninSheetPanel api={api} students={students} studentId="" day={shanghaiParts(Date.now()).date}/></div>
   {mode==="archive"&&<section className="panel"><h2>文档归档</h2>
    <p>此目录单独保护生成件、最终签字件与模板。SWBACK2 完整备份仅覆盖五库。请另外备份文档目录，恢复五库后可导入这份文档备份。</p>

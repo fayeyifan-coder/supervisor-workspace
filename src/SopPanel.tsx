@@ -181,7 +181,7 @@ export function SopPanel({api,visible,onNavigate}:{api:WorkspaceApi;visible:bool
   const total=page?.tasks.filter(row=>row.state!=="cancelled").length??0;
   return <section className="sop" aria-label="督学工作流 SOP" data-profile-switch-draft={draftDirty||busy?"":undefined}>
     <div className="sop-heading">
-      <div><h2>督学工作流 SOP</h2><p className="muted">{week} 至 {dates[6]} · 上海时间</p></div>
+      <div><h1>督学工作流 SOP</h1><p className="muted">{week} 至 {dates[6]} · 上海时间</p></div>
       <div className="sop-progress" aria-label="本周任务进度"><strong>{finished} / {total}</strong> 项完成
         {total>0&&<progress max={total} value={finished}/>}</div>
     </div>

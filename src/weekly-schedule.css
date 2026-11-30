@@ -1,9 +1,13 @@
 .workspace[hidden] { display: none; }
 .schedule-heading-actions { display: flex; align-items: center; gap: 12px; }
 .masthead:has(.workspace-navigation button) { position: sticky; top: 0; z-index: 2; background: #f3f5ef; }
-.workspace-navigation { justify-content: end; flex-wrap: wrap; gap: 6px; }
+.workspace-navigation { display: grid; grid-template-columns: auto 1fr; align-items: center; justify-items: end; gap: 6px 12px; }
+.workspace-primary,.workspace-secondary { display: flex; justify-content: end; flex-wrap: wrap; gap: 6px; }
+.workspace-secondary { grid-column: 1 / -1; }
+.workspace-secondary button { min-height: 30px; padding: 4px 8px; font-size: .85rem; }
 .workspace-navigation [aria-current="page"] { background: #e3ebe0; border-color: #899c8c; }
 @media (max-width: 720px) {
+  .workspace-navigation { grid-template-columns: 1fr; }
   .workspace-navigation .scope { display: none; }
 }
 .schedule-page { padding: 25px 24px 32px; }

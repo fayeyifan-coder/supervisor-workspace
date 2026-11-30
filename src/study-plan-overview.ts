@@ -51,11 +51,12 @@ export function readPlanBoard(db:DatabaseSync,ops:DatabaseSync,students:Student[
     undated:version.fields.entries.filter(entry=>!entry.from).length,unassigned:version.fields.entries.filter(entry=>!entry.subject).length}));
   const pending=plans.filter(plan=>!active.some(record=>record.plan.id===plan.id)&&plan.versions?.[0]?.state!=="history");
   const status=!plans.length?"missing":active.length?"active":pending.length?"review":"history";
-  const lookup=new Set(plans.flatMap(plan=>(plan.versions?.[0]?.fields??plan.initial).subjects));
+  const lookup=new Set([...student.subjects.split(/[、，,；;\s]+/).filter(Boolean),
+    ...plans.flatMap(plan=>[...plan.initial.subjects,...(plan.versions??[]).flatMap(version=>version.fields.subjects)])]);
   return {studentId:student.id,alias:student.alias,grade:student.grade,lifecycle:student.lifecycleStatus??"active",status,
     imported:plans.filter(plan=>plan.source).length,plans:plans.length,subjects:[...lookup],today,
     reviewLinks:tasks.filter(task=>task.linkState==="review").length,
-    pending:pending.map(plan=>({id:plan.id,title:plan.initial.title})),
+    pending:pending.map(plan=>({id:plan.id,title:plan.initial.title,subjects:(plan.versions?.[0]?.fields??plan.initial).subjects})),
     week:range(student.id,plans,tasks,monday,weekEnd),month:range(student.id,plans,tasks,month,monthEnd)};
  });
  const order={active:0,paused:1,archived:2};
