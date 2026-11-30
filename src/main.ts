@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
+import { parseSopTemplate, readSopDraft, readSopWeek, sopTemplateBytes, sopTemplateLimit, sopWeekStart } from "./sop";
+import type { SopSource } from "./sop-model";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { channels, type Failure, type Result, type WorkspaceInfo } from "./contracts";
 import { failure as workspaceFailure, latestM1Version, WorkspaceDatabase, WorkspaceFault, type M1Version } from "./database";
@@ -33,7 +35,7 @@ import { parseStudyPlan } from "./study-plan-docx";
 import { addStudyPlan, digestDocument, listStudyPlans, planExists, planId, planObject, studyPlanSource } from "./study-plans";
 import { OperationsDatabase } from "./operations";
 import { summarizeStudentOverview } from "./student-overview";
-import { shanghaiMinute, shanghaiParts, shiftDate } from "./schedule-calendar";
+import { mondayOf, shanghaiMinute, shanghaiParts, shiftDate } from "./schedule-calendar";
 import { id as scheduleId, listFlexibleWeek, listScheduleWeek, object as scheduleObject, readSchedulePlan, saveSchedulePlan } from "./schedule-api";
 import { applyLearningChange, readAttendanceBoard, readLearningDay, readScheduleReceipt } from "./learning-api";
 import { StudentWriteRecovery } from "./student-write-recovery";
@@ -890,6 +892,78 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     return null;
   }));
   handle(channels.officeHistory,event=>protect(event,()=>officeArchive.list()));
+  function sopDatabase() {
+    if (!database || m1Version < 17) throw new WorkspaceFault("invalid", "督学工作流需要 v17 档案。");
+    return database;
+  }
+  async function sopWeekSources(week:string) {
+    const store=sopDatabase(), end=shiftDate(week,6), sources:SopSource[]=[];
+    if (!operations || !workLog) throw new WorkspaceFault("recovery", "请先核对工作日志和教务档案。");
+    groupJournal.requireSettled();
+    if(operationsPending.state().kind!=="empty")throw new WorkspaceFault("recovery","请先核对待确认的教务记录。");
+    const offices=(await officeArchive.list()).entries;
+    const m1=store.protectionConnection(), work=workLog.protectionConnection();
+    for(const row of work.prepare("SELECT id,updated_at,status FROM work_items WHERE work_date BETWEEN ? AND ?").all(week,end)){
+      sources.push({kind:"work",id:String(row.id),version:Number(row.updated_at),status:String(row.status)});
+    }
+    const fromAt=shanghaiMinute(week,"00:00")!, until=shanghaiMinute(shiftDate(week,7),"00:00")!;
+    for(const row of m1.prepare(`SELECT student_id,from_on,to_on,MAX(revision) AS revision FROM learning_week_reviews
+      WHERE state='confirmed' AND saved_at>=? AND saved_at<? GROUP BY student_id,from_on,to_on`).all(fromAt,until)){
+      sources.push({kind:"review",id:[row.student_id,row.from_on,row.to_on].join("/"),version:Number(row.revision)});
+    }
+    const visits=operations.groupedAttendance().stats(week,end);
+    for(const visit of visits.visits){
+      sources.push({kind:"attendance",id:visit.id,version:visit.revision});
+    }
+    for(const {record,integrity} of offices){
+      const created=Date.parse(record.createdAt);
+      if(integrity==="ok"&&created>=fromAt&&created<until)sources.push({kind:"archive",id:record.id,version:record.sha256});
+    }
+    return {week,sources,attendanceUnresolved:visits.conflicts.length};
+  }
+  handle(channels.sopWeek,(event,week:unknown)=>invoke(event,()=>{
+    return readSopWeek(sopDatabase().protectionConnection(),week);
+  }));
+  handle(channels.sopSave,(event,change:unknown)=>protect(event,async()=>{
+    const store=sopDatabase(),request=scheduleObject(change);
+    return store.saveSop(change,request.kind==="summary"?await sopWeekSources(sopWeekStart(request.week)):undefined);
+  }));
+  handle(channels.sopDraft,(event,raw:unknown)=>protect(event,async()=>{
+    const {week,sources,attendanceUnresolved}=await sopWeekSources(sopWeekStart(raw));
+    return readSopDraft(sopDatabase().protectionConnection(),week,sources,attendanceUnresolved);
+  }));
+  handle(channels.sopImport,event=>protect(event,async()=>{
+    sopDatabase();
+    const selected=await dialog.showOpenDialog(window,{title:"导入本机督学工作流模板",properties:["openFile"],
+      filters:[{name:"督学工作流模板",extensions:["json"]}]});
+    if(selected.canceled)return null;
+    const path=selected.filePaths[0];
+    plainFile(path,sopTemplateLimit);
+    const file=await open(path,"r");
+    try{
+      const data=Buffer.alloc(sopTemplateLimit+1);
+      const {bytesRead}=await file.read(data,0,data.length,0);
+      return parseSopTemplate(data.subarray(0,bytesRead));
+    }finally{await file.close();}
+  }));
+  handle(channels.sopExport,event=>protect(event,async()=>{
+    const week=mondayOf(shanghaiParts(Date.now()).date);
+    const template=readSopWeek(sopDatabase().protectionConnection(),week).template;
+    const output=sopTemplateBytes(template);
+    const selected=await dialog.showSaveDialog(window,{title:"另存督学工作流模板",
+      defaultPath:join(production?.exports??"D:\\Codex-Development\\Exports","督学工作流模板.json"),
+      filters:[{name:"督学工作流模板",extensions:["json"]}]});
+    if(selected.canceled||!selected.filePath)return null;
+    if(!isTrusted(event,window)||state.pending)throw new WorkspaceFault("busy","工作窗口已变化，请重新打开督学工作流。");
+    if(extname(selected.filePath).toLowerCase()!==".json")throw new WorkspaceFault("invalid","请选择 .json 文件。");
+    if(production&&isWithin(production.root,selected.filePath)&&!isWithin(production.exports,selected.filePath))
+      throw new WorkspaceFault("invalid","请选择专用 Exports 或其余私有目录。");
+    requireExportDestination(dirname(selected.filePath),exportForbiddenRoots());
+    const file=await open(selected.filePath,"wx");
+    try{await file.writeFile(output,{encoding:"utf8"});await file.sync();}
+    finally{await file.close();}
+    return selected.filePath;
+  }));
   handle(channels.officeBackup,event=>protect(event,async()=>{
     const destination=await dialog.showOpenDialog(window,{title:"选择本机文档独立备份目录",properties:["openDirectory"],defaultPath:production?.exports});
     if(destination.canceled)return null;

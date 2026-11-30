@@ -29,6 +29,7 @@ import { StudentOverview } from "./StudentOverview";
 import { lifecycleLabels, type LifecycleChange, type LifecycleStatus } from "./student-lifecycle";
 import { studentRecordDefinitions, type StudentRecordKind } from "./student-records";
 import { TeachingOfficePanel } from "./TeachingOfficePanel";
+import type { SopLink } from "./sop-model";
 import "./styles.css";
 
 declare global {
@@ -177,7 +178,7 @@ function App() {
   const [planRefresh,setPlanRefresh]=useState(0);
   const [queueEdit,setQueueEdit]=useState({dirty:false,busy:false});
   const queueActivity=useCallback((dirty:boolean,busy:boolean)=>setQueueEdit(old=>old.dirty===dirty&&old.busy===busy?old:{dirty,busy}),[]);
-  const [weekJump,setWeekJump]=useState<{studentId:string;section:"history"|"learning-tracking"|"score"|"work";recordId?:string;sequence:number}>();
+  const [weekJump,setWeekJump]=useState<{studentId:string;section:"history"|"learning-tracking"|"score"|"work"|"parent";recordId?:string;sequence:number}>();
   const [reviewEdit,setReviewEdit]=useState({dirty:false,busy:false});
   const reviewActivity=useCallback((dirty:boolean,busy:boolean)=>setReviewEdit(old=>old.dirty===dirty&&old.busy===busy?old:{dirty,busy}),[]);
   const [unitEdit,setUnitEdit]=useState({dirty:false,busy:false});
@@ -448,6 +449,18 @@ function App() {
     requestAnimationFrame(() => window.scrollTo(0, 0));
   }
 
+  function followSopLink(target:SopLink) {
+    if(locked||editorBusy||intakeOpen)return;
+    if(target==="plan"){navigate("plan-board");return;}
+    if(target==="review"){navigate("learning-board");return;}
+    if(target==="attendance"){setGroupStudent(undefined);navigate("group-attendance");return;}
+    if(target==="parent"||target==="work"){
+      navigate("students");
+      if(target==="parent"&&active)setWeekJump(old=>({studentId:active.id,section:"parent",sequence:(old?.sequence??0)+1}));
+      if(target==="work")requestAnimationFrame(()=>requestAnimationFrame(()=>document.getElementById("worklog-heading")?.scrollIntoView()));
+    }
+  }
+
   return <main className="shell" data-ui>
     <header className="masthead">
       <div className="brand"><span className="brand-mark" aria-hidden="true" /><strong>督学工作台</strong></div>
@@ -476,7 +489,8 @@ function App() {
         </>}
       </nav>
     </header>
-    {studentRecordVersion>=16&&students&&<div hidden={page!=="teaching-office"}><TeachingOfficePanel api={api} students={students}/></div>}
+    {studentRecordVersion>=16&&students&&<div hidden={page!=="teaching-office"}><TeachingOfficePanel api={api} students={students}
+      sopEnabled={studentRecordVersion>=17} visible={page==="teaching-office"} onSopNavigate={followSopLink}/></div>}
     {planImportOpen&&students&&<StudyPlanImportPanel api={api} students={students} onClose={()=>setPlanImportOpen(false)}
       onSaved={()=>setPlanRefresh(value=>value+1)} />}
     {workspaceInfo?.capacity&&workspaceInfo.capacity.stores.some(store=>store.bytes>=workspaceInfo.capacity!.warning)&&
