@@ -154,6 +154,7 @@ export function isParentFollowUpProfile(name: string): boolean {
 }
 
 export function studentServicesVersion(name: string): Exclude<M1Version, 1 | 2 | 3> | undefined {
+  if (/^sw-services-v19-[a-z0-9-]+$/.test(name)) return 19;
   if (/^sw-services-v18-[a-z0-9-]+$/.test(name)) return 18;
   if (/^sw-services-v17-[a-z0-9-]+$/.test(name)) return 17;
   if (/^sw-services-v16-[a-z0-9-]+$/.test(name)) return 16;

@@ -114,3 +114,15 @@ export function readReportFacts(stores:{m1:DatabaseSync;ops:DatabaseSync;work:Da
   return {activeStudents:students.filter(student=>!student.lifecycleStatus||student.lifecycleStatus==="active").length,
     statistics:reportAttendance(date,view,attendance),candidates,warnings};
 }
+
+export function recentReportLearning(m1:DatabaseSync,date:string,studentId:string):ReportCandidate[]{
+  return m1.prepare("SELECT l.id,l.study_date,l.subject,l.task,l.created_at,d.details_json FROM learning_records l "+
+    "LEFT JOIN learning_record_details d ON d.lesson_id=l.id WHERE l.student_id=? AND l.study_date BETWEEN ? AND ? "+
+    "ORDER BY l.study_date DESC,l.created_at DESC,l.id LIMIT 15").all(studentId,shiftDate(date,-30),date).map(row=>{
+      const details=row.details_json?JSON.parse(String(row.details_json)) as {intervention?:string}:undefined;
+      const intervention=details?.intervention?.trim();
+      return {ref:{kind:"learning",id:String(row.id),revision:String(row.created_at),studentIds:[studentId]},
+        status:String(row.study_date)+" · 已登记学习",text:String(row.subject)+" · "+row.task,
+        ...(intervention?{detail:"教师干预："+intervention}:{}),category:"学科辅导"};
+    });
+}

@@ -63,10 +63,12 @@ const reportTables=[
   table("mvp","daily_report_settings","日报设置版本","revision,request_id,request_sha256,identity_json,items_json,saved_at","history"),
   table("mvp","daily_report_revisions","每日日报历史","report_on,revision,request_id,request_sha256,state,template_kind,template_version,settings_revision,draft_json,body,origin,saved_at,confirmed_at","history"),
 ];
+const reportReferenceTable=table("mvp","daily_report_references","参考日报原文","id,reference_on,reference_kind,title,body,saved_at,request_sha256","history");
 export const exportTablesFor = (version: number) =>
-  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : []), ...(version >= 17 ? batch7Tables : []), ...(version >= 18 ? reportTables : [])];
+  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : []), ...(version >= 17 ? batch7Tables : []), ...(version >= 18 ? reportTables : []), ...(version >= 19 ? [reportReferenceTable] : [])];
 
 export const columnLabels: Record<string, string> = {
+ reference_on:"参考日报日期", reference_kind:"参考资料来源类别",
  report_on:"日报日期", template_kind:"模板类型", template_version:"格式版本", settings_revision:"本机设置修订",
  identity_json:"本机汇报身份", items_json:"常用事项版本", draft_json:"编辑字段及逐项来源", body:"确认或保存的正文",
  confirmed_at:"实际确认时间戳",

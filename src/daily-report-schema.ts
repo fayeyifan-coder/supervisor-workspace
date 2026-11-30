@@ -19,3 +19,11 @@ export const reportSchema=[
 ] as const;
 export const reportTables=reportSchema.map(row=>row[0]);
 export const reportIndexes=["sqlite_autoindex_daily_report_settings_1","sqlite_autoindex_daily_report_revisions_1","sqlite_autoindex_daily_report_revisions_2"];
+export const reportReferenceSchema=[
+  ["daily_report_references","table",`CREATE TABLE daily_report_references (
+    id TEXT PRIMARY KEY, reference_on TEXT NOT NULL,
+    reference_kind TEXT NOT NULL CHECK(reference_kind IN ('handover','company')),
+    title TEXT NOT NULL, body TEXT NOT NULL, saved_at INTEGER NOT NULL, request_sha256 TEXT NOT NULL
+  ) STRICT`],
+  ["daily_report_references_by_date","index",`CREATE INDEX daily_report_references_by_date ON daily_report_references(reference_on,saved_at)`],
+] as const;

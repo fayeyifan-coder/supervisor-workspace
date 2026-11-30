@@ -274,6 +274,8 @@ function summary(dbs: DatabaseSync[], manifest: Omit<Manifest, "databases">): Pr
     if(manifest.m1UpgradedFrom&&(manifest.m1SourceVersion??1)<18&&reportTables.some(table=>count(m1,table)))
       reject("升级新增的每日日报表必须为空。");
   }
+  if(m1Version>=19&&manifest.m1UpgradedFrom&&(manifest.m1SourceVersion??1)<19&&count(m1,"daily_report_references"))
+    reject("升级新增的参考日报表必须为空。");
   if (manifest.m1UpgradedFrom && m1Version >= 3 && (manifest.m1SourceVersion ?? 1) < 3 &&
       (count(m1, "parent_concerns") !== 0 || count(m1, "parent_followups") !== 0)) {
     reject("旧学生档案升级后的家长诉求和跟进必须为空。");

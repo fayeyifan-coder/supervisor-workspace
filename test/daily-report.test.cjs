@@ -5,9 +5,10 @@ const {DatabaseSync}=require("node:sqlite");
 const {join}=require("node:path");
 const {exportFixture}=require("./export-fixture.cjs");
 const {WorkspaceDatabase}=require("../build/database.js");
-const {newReportDraft,newReportSlot,renderReportBody,useReportStructure}=require("../build/daily-report-model.js");
-const {readReportDay,listReportDays,lastReportOfType,reportStudentReferences,verifyReportStructure}=require("../build/daily-report.js");
-const {readReportFacts,reportAttendance}=require("../build/daily-report-sources.js");
+const {newReportDraft,newReportSlot,renderReportBody,useReportStructure,reportSummaryDraft}=require("../build/daily-report-model.js");
+const {readReportDay,listReportDays,lastReportOfType,reportStudentReferences,verifyReportStructure,
+ listReportReferences,readReportReference}=require("../build/daily-report.js");
+const {readReportFacts,reportAttendance,recentReportLearning}=require("../build/daily-report-sources.js");
 const {captureProtection,prepareProtectionRestore,ProtectionFiles,validateProtection}=require("../build/offline-protection.js");
 const {businessExportDocument,businessExportPayload}=require("../build/business-export.js");
 const {blankRoster}=require("../build/group-attendance.js");
@@ -32,7 +33,7 @@ test("weekday, full weekend and brief report formatting keep headings, per-slot 
   "合成校区 合成岗位  合成老师","日期：1月8日  星期五","人工确认周次","带生人数：16","工作内容：",
   "⏰9:00-12:00","1.合成记录一","2.合成记录二","⏰13:00-15:00","1.合成登记","今日总结：","1.合成总结","明日计划：","1.合成计划",
  ].join("\n"));
- const weekend=newReportDraft(sun,defaults);
+ const weekend=newReportDraft(sun,defaults,"weekend");
  weekend.nextWeek=true;
  assert.equal(renderReportBody(sun,weekend),[
   "合成校区 合成岗位  合成老师","日期：1月10日  星期日","1月第2周","带生人数：","工作内容：",
@@ -47,6 +48,30 @@ test("weekday, full weekend and brief report formatting keep headings, per-slot 
  const inherited=useReportStructure(sat,defaults,{...mid,todayLessons:"9",summary:"旧总结",nextWeek:true});
  assert.deepEqual(inherited.slots.map(slot=>[slot.time,slot.items]),[["9:00-12:00",[]],["13:00-15:00",[]]]);
  assert.deepEqual([inherited.studentCount,inherited.todayLessons,inherited.summary,inherited.nextWeek],["","","",false]);
+});
+
+test("campus weekend default prints per-slot heads and keeps manual totals outside the company rate",()=>{
+ const draft=newReportDraft(sat,defaults);
+ assert.equal(draft.type,"branch");
+ assert.equal(draft.templateVersion,2);
+ draft.slots[0].heads={expected:"7",actual:""};
+ draft.slots[0].items=[{...use("合成重复工作"),category:"督学管理"},use("尚待核对","review")];
+ draft.slots[1].items=[{...use("合成重复工作"),category:"督学管理"},{...use("合成课堂整理"),category:"督学管理"}];
+ draft.attendance.day.rate="99%";
+ draft.plan="休息";
+ assert.equal(reportSummaryDraft(draft.slots),"督学管理：合成重复工作；合成课堂整理");
+ const expected=[
+  "合成校区 合成岗位  合成老师","日期：1月9日  星期六","1月第2周","带生人数：","工作内容：",
+  "⏰08:00—10:00","应出勤：7","实际出勤：","1.合成重复工作",
+  "⏰10:00—12:00","应出勤：","实际出勤：","1.合成重复工作","2.合成课堂整理",
+  "⏰14:00—16:00","应出勤：","实际出勤：","1.",
+  "⏰16:00—18:00","应出勤：","实际出勤：","1.",
+  "今日总结：","1.","明日计划：","1.休息","今日课消：","出勤率：","截止目前课消总计：",
+ ].join("\n");
+ assert.equal(renderReportBody(sat,draft),expected);
+ draft.nextWeek=true;draft.branchRate="已核对的人工值";
+ assert.match(renderReportBody(sat,draft),/下周计划：\n1.休息\n今日课消：\n出勤率：已核对的人工值/);
+ assert.equal(useReportStructure(sun,defaults,draft).slots[0].heads,undefined);
 });
 
 test("saved text is immutable across confirmation and repair, with idempotency, history and student-specific references",t=>{
@@ -104,7 +129,7 @@ test("sources are selected by institution date and attendance estimates flag tem
  f.m1.appendParentFollowUp({requestId:randomUUID(),studentId:a.id,concernId:concern.requestId,expectedRevision:0,
   followedOn:sat,status:"in_progress",note:"合成已登记跟进",nextOn:""});
  f.m1.addQuickLesson(db.ops,{id:randomUUID(),studentId:a.id,date:sat,subject:"数学",content:"合成练习",completion:"partial",mastery:"unassessed",
-  tags:[],problem:"",intervention:"",next:"",source:"other",attendanceId:null,taskId:null,priorTaskId:null,planning:null});
+  tags:[],problem:"",intervention:"合成步骤提醒",next:"",source:"other",attendanceId:null,taskId:null,priorTaskId:null,planning:null});
  const office={entries:[{integrity:"ok",record:{status:"generated",kind:"weekly",id:randomUUID(),sha256:"a".repeat(64),
   createdAt:new Date(now).toISOString(),sources:[{studentId:a.id}]}}]};
  const result=readReportFacts(db,sat,f.m1.students(),group.view(week),group.stats(sat,sat),office);
@@ -119,6 +144,8 @@ test("sources are selected by institution date and attendance estimates flag tem
  assert(!result.candidates.some(row=>row.text.includes("合成过去诉求")));
  assert(!result.candidates.some(row=>row.text.includes("电话")));
  assert.equal(result.candidates.filter(row=>row.ref.kind==="attendance").length,3);
+ assert.match(recentReportLearning(db.m1,sat,a.id).find(row=>row.text.includes("合成练习")).detail,/教师干预：合成步骤提醒/);
+ assert.deepEqual(recentReportLearning(db.m1,fri,a.id),[]);
 });
 
 function dumpImages(bytes){
@@ -167,4 +194,51 @@ test("v17 independent recovery preserves all 47 tables, while SWBACK2 and full e
  const json=JSON.parse(payload.files.find(file=>file.name==="business-data.json").bytes.toString());
  assert.equal(json.tables.find(row=>row.table==="daily_report_revisions").rows[0].body,body);
  assert(payload.files.find(file=>file.name==="business-data.xlsx").bytes.length>0);
+});
+
+test("handover and company originals never become personal reports or student records, and are protected in v19",async t=>{
+ const old=exportFixture(t,1,18),next=exportFixture(t,1,19);
+ const oldConfig=old.m1.saveDailyReport(request("settings",{expectedRevision:0,identity,items:[]}));
+ const originalDraft=newReportDraft(fri,oldConfig);
+ old.m1.saveDailyReport(input(fri,originalDraft,"合成早期本人日报"));
+ const backup=(f,v)=>captureProtection(f.stores,"0.7.1",2,v);
+ const former=backup(old,18),before=dumpImages(former),upgraded=prepareProtectionRestore(former,2,19),after=dumpImages(upgraded);
+ for(const [i,tables] of before.entries())for(const [name,row] of tables)assert.deepEqual(after[i].get(name),row,name);
+ assert.deepEqual(after[0].get("daily_report_references").rows,[]);
+ const from17=exportFixture(t,1,17),old17=backup(from17,17),before17=dumpImages(old17),after17=dumpImages(prepareProtectionRestore(old17,2,19));
+ for(const [i,tables] of before17.entries())for(const [name,row] of tables)assert.deepEqual(after17[i].get(name),row,name);
+ assert.equal(after17.reduce((n,db)=>n+db.size,0),50);
+ assert.throws(()=>prepareProtectionRestore(upgraded,2,18),/不能降级/);
+
+ const db=stores(next).m1,raw="  合成交接原文\r\n\r\n原文尾部  ";
+ const archiveInput=request("reference",{expectedRevision:0,date:sat,referenceKind:"handover",title:"合成交接",body:raw});
+ const archived=next.m1.saveDailyReport(archiveInput);
+ assert.deepEqual(next.m1.saveDailyReport(archiveInput),archived);
+ assert.throws(()=>next.m1.saveDailyReport({...archiveInput,body:"其他原文"}),{code:"conflict"});
+ next.m1.saveDailyReport({...archiveInput,requestId:randomUUID(),referenceKind:"company",title:"合成公司模板"});
+ assert.deepEqual(listReportDays(db,fri,sun),[]);
+ assert.equal(readReportReference(db,archived.id).body,raw);
+ assert.deepEqual(listReportReferences(db,fri,sun).map(row=>row.referenceKind).sort(),["company","handover"]);
+ const studentHistory=next.m1.history(next.studentId);
+ const combination={id:randomUUID(),title:"合成组合",time:"08:00—10:00",items:[{category:"督学管理",text:"合成巡堂"}]};
+ const shortcut={id:randomUUID(),category:"学科辅导",text:"合成未核对摘录",enabled:true,studentId:next.studentId,usage:"clue",
+  source:{kind:"handover",id:archived.id,revision:"1",studentIds:[next.studentId]}};
+ const settingsInput=request("settings",{expectedRevision:0,identity,items:[shortcut],combinations:[combination]});
+ assert.throws(()=>next.m1.saveDailyReport({...settingsInput,items:[{...shortcut,source:{...shortcut.source,id:randomUUID()}}]}),{code:"invalid"});
+ const settings=next.m1.saveDailyReport(settingsInput);
+ assert.deepEqual(readReportDay(db,sat).settings,settings);
+ assert.deepEqual(next.m1.history(next.studentId),studentHistory);
+ assert.deepEqual(reportStudentReferences(db,sun,next.studentId),[]);
+ const draft=newReportDraft(sat,settings);
+ next.m1.saveDailyReport(input(sat,draft,renderReportBody(sat,draft)));
+ assert.equal(lastReportOfType(db,sun,"branch").draft.type,"branch");
+ assert.equal(lastReportOfType(db,sun,"weekend"),null);
+ assert.equal(listReportDays(db,fri,sun)[0].type,"branch");
+ verifyReportStructure(db);
+ const bytes=backup(next,19),pack=new ProtectionFiles(join(__dirname,"../build/recovery-io.exe"));
+ const restored=await pack.restore(next.dir,bytes,true);
+ assert.deepEqual((await pack.inspect(next.dir,restored.profileName,2,19,"activation")).bytes,bytes);
+ const report=businessExportDocument(bytes,false);
+ assert.equal(report.tables.length,50);
+ assert(report.tables.find(row=>row.table==="daily_report_references").rows.every(row=>row.body===raw));
 });

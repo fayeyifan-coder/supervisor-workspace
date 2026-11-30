@@ -409,7 +409,7 @@ internal static class RecoveryIo {
                 Check(version == "1" || version == "2", "Invalid recovery format.");
                 int parsedM1Version;
                 Check(Int32.TryParse(m1Version, out parsedM1Version) && m1Version == parsedM1Version.ToString() &&
-                    (parsedM1Version == 1 || (version == "2" && parsedM1Version >= 2 && parsedM1Version <= 18)), "Invalid student database version.");
+                    (parsedM1Version == 1 || (version == "2" && parsedM1Version >= 2 && parsedM1Version <= 19)), "Invalid student database version.");
                 int count = version == "2" ? RestoreFiles.Length : RestoreFiles.Length - 1;
                 if (args[0] == "inspect" || args[0] == "inspect-active") Inspect(args[1], args[2], count, m1Version, args[0] == "inspect-active");
                 else Restore(args[1], args[2], args[0] == "activate", count, m1Version);

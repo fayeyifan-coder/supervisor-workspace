@@ -5,8 +5,8 @@ import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { parseSopTemplate, readSopDraft, readSopWeek, sopTemplateBytes, sopTemplateLimit, sopWeekStart } from "./sop";
 import type { SopSource } from "./sop-model";
-import {readReportDay,listReportDays,lastReportOfType,reportStudentReferences} from "./daily-report";
-import {readReportFacts} from "./daily-report-sources";
+import {readReportDay,listReportDays,lastReportOfType,reportStudentReferences,listReportReferences,readReportReference} from "./daily-report";
+import {readReportFacts,recentReportLearning} from "./daily-report-sources";
 import {reportBodyLimit,validReportDate} from "./daily-report-model";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { channels, type Failure, type Result, type WorkspaceInfo } from "./contracts";
@@ -894,7 +894,16 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   handle(channels.reportDay,(event,date:unknown)=>invoke(event,()=>readReportDay(reportStore().protectionConnection(),date)));
   handle(channels.reportList,(event,from:unknown,to:unknown)=>invoke(event,()=>listReportDays(reportStore().protectionConnection(),from,to)));
   handle(channels.reportRecent,(event,date:unknown,type:unknown)=>invoke(event,()=>lastReportOfType(reportStore().protectionConnection(),date,type)));
-  handle(channels.reportStudentReferences,(event,date:unknown,id:unknown)=>invoke(event,()=>reportStudentReferences(reportStore().protectionConnection(),date,id)));
+  handle(channels.reportStudentReferences,(event,date:unknown,id:unknown)=>invoke(event,()=>{
+    const db=reportStore().protectionConnection(),history=reportStudentReferences(db,date,id);
+    return [...history,...recentReportLearning(db,date as string,id as string)];
+  }));
+  function reportReferenceStore(){
+    if(m1Version<19)throw new WorkspaceFault("invalid","交接参考需要 v19 档案。");
+    return reportStore().protectionConnection();
+  }
+  handle(channels.reportReferenceList,(event,from:unknown,to:unknown)=>invoke(event,()=>listReportReferences(reportReferenceStore(),from,to)));
+  handle(channels.reportReferenceRead,(event,id:unknown)=>invoke(event,()=>readReportReference(reportReferenceStore(),id)));
   handle(channels.reportSave,(event,input:unknown)=>protect(event,async()=>reportStore().saveDailyReport(input)));
   handle(channels.reportFacts,(event,date:unknown)=>protect(event,async()=>{
     const store=reportStore();

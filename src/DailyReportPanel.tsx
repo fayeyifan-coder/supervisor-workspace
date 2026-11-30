@@ -1,9 +1,11 @@
 import {useEffect,useRef,useState} from "react";
 import type {Student,WorkspaceApi} from "./contracts";
 import {newReportDraft,newReportSlot,renderReportBody,reportBodyLimit,reportTypes,useReportStructure,validReportDate,
+  reportItemCategory,reusableReportItems,type ReportCombination,type ReportReference,type ReportSlot,
   type ReportCandidate,type ReportDay,type ReportDraft,type ReportFacts,type ReportItem,type ReportListing,
   type ReportRevision,type ReportSave,type ReportSettings} from "./daily-report-model";
 import {ReportFields,ReportReferences,ReportSettingsFields} from "./DailyReportFields";
+import {DailyReportReferencePanel,type ReferenceEdit} from "./DailyReportReferencePanel";
 import {shanghaiParts} from "./schedule-calendar";
 import "./daily-report.css";
 
@@ -17,9 +19,11 @@ function fromSaved(saved:ReportRevision):Editor{
 }
 
 export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;students:Student[];visible:boolean}){
-  const [date,setDate]=useState(today),[tab,setTab]=useState<"write"|"history"|"settings">("write");
+  const [date,setDate]=useState(today),[tab,setTab]=useState<"write"|"history"|"settings"|"references">("write");
   const [day,setDay]=useState<{date:string;value:ReportDay}>(),[editor,setEditor]=useState<Editor>();
   const [settingsEdit,setSettingsEdit]=useState<ReportSettings>(),[dirty,setDirty]=useState(false);
+  const [libraryStudent,setLibraryStudent]=useState("");
+  const [referenceEdit,setReferenceEdit]=useState<ReferenceEdit>(),[referenceRefresh,setReferenceRefresh]=useState(0);
   const [notice,setNotice]=useState(""),[error,setError]=useState(""),[dayError,setDayError]=useState(""),[reload,setReload]=useState(0);
   const [saving,setSaving]=useState(false),[pending,setPending]=useState<ReportSave>();
   const running=useRef(false);
@@ -39,11 +43,11 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
   const reviewItems=editor?.draft.slots.flatMap(slot=>slot.items).filter(item=>item.state==="review").length??0;
 
   useEffect(()=>{
-    if(!dirty&&!settingsEdit&&!pending)return;
+    if(!dirty&&!settingsEdit&&!referenceEdit&&!pending)return;
     const prevent=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=false;};
     window.addEventListener("beforeunload",prevent);
     return()=>window.removeEventListener("beforeunload",prevent);
-  },[dirty,settingsEdit,pending]);
+  },[dirty,settingsEdit,referenceEdit,pending]);
 
   useEffect(()=>{
     let alive=true;
@@ -92,14 +96,14 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
 
   function clearAndLoad(target:string){
     factsSequence.current++;recentSequence.current++;
-    setDate(target);setDay(undefined);setEditor(undefined);setSettingsEdit(undefined);setDirty(false);
+    setDate(target);setDay(undefined);setEditor(undefined);setSettingsEdit(undefined);setReferenceEdit(undefined);setDirty(false);
     setNotice("");setError("");setDayError("");setFacts(undefined);setFactsError("");setLoadingFacts(false);
     setRecent(undefined);setReadingRecent(false);setReload(r=>r+1);
   }
   function changeDate(target:string){
     if(locked||!validReportDate(target))return;
     if(target!==date){
-      if((dirty||settingsEdit)&&!window.confirm("切换日期会放弃未保存的日报或设置。继续？"))return;
+      if((dirty||settingsEdit||referenceEdit)&&!window.confirm("切换日期会放弃未保存的日报、参考原文或设置。继续？"))return;
       clearAndLoad(target);
     }
     setTab("write");
@@ -117,7 +121,8 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
     if(candidate.ref.kind!=="library"&&editor.draft.slots.some(slot=>slot.items.some(item=>sameRef(item,candidate)))){
       setNotice("这一来源已选入日报。");return;
     }
-    const item:ReportItem={id:crypto.randomUUID(),text:candidate.text,state:review?"review":"ready",ref:candidate.ref};
+    const item:ReportItem={id:crypto.randomUUID(),text:candidate.text,state:review?"review":"ready",ref:candidate.ref,
+      ...(candidate.category?{category:candidate.category}:{})};
     const fallback=newReportSlot(crypto.randomUUID());
     setEditor(current=>{
       if(!current)return current;
@@ -127,6 +132,37 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
       return {...current,draft:{...current.draft,slots:slots.map(row=>row.id===slot.id?{...row,items:[...row.items,item]}:row)}};
     });
     setDirty(true);setNotice(review?"已加入待核对事项。":"已加入所选时段。");
+  }
+  function storeCombination(slot:ReportSlot){
+    const current=settingsEdit??value?.settings;
+    if(!current)return;
+    const groups=current.combinations??[];
+    const items=reusableReportItems(slot)
+      .map(item=>({category:reportItemCategory(item),text:item.text}));
+    if(groups.length>=30||items.length>24||items.some(item=>item.text.length>800)){
+      setError("组合最多保存 24 项，每项最多 800 字。请在本机设置精简组合。");return;
+    }
+    if(!items.length||!slot.time.trim())return;
+    setSettingsEdit({...current,combinations:[...groups,{id:crypto.randomUUID(),title:slot.time+" 通用事项",time:slot.time,items}]});
+    setLibraryStudent("");setTab("settings");setNotice("已建立时段组合草稿，请保存本机设置。");
+  }
+  function useCombination(target:string,combo:ReportCombination){
+    if(!editor||locked||!value)return;
+    const slots=editor.draft.slots.length?editor.draft.slots:[newReportSlot(crypto.randomUUID())];
+    const slot=slots.find(row=>row.id===target)??slots[0];
+    if(slot.items.length+combo.items.length>32){setError("当前时段剩余空间不足，请换一个时段。");return;}
+    const items=combo.items.map((entry,i):ReportItem=>({...entry,id:crypto.randomUUID(),state:"review",
+      ref:{kind:"library",id:combo.id+"/"+i,revision:String(value.settings.revision),studentIds:[]}}));
+    update({slots:slots.map(row=>row.id===slot.id?{...row,time:row.time||combo.time,items:[...row.items,...items]}:row)});
+    setNotice("已加入待核对工作组合。");
+  }
+  function addReferenceShortcut(source:ReportReference,studentId:string,text:string,usage:"clue"|"phrase"){
+    const current=settingsEdit??value?.settings;
+    if(!current)return;
+    if(current.items.length>=80){setError("常用事项数量已满，请在本机设置整理后重试。");return;}
+    setSettingsEdit({...current,items:[...current.items,{id:crypto.randomUUID(),category:"学科辅导",studentId,text,usage,enabled:true,
+      source:{kind:source.referenceKind,id:source.id,revision:"1",studentIds:[studentId]}}]});
+    setLibraryStudent(studentId);setTab("settings");setNotice("已加入本机设置草稿，请核对并保存。");
   }
   async function submit(input:ReportSave){
     if(running.current)return;
@@ -138,7 +174,9 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
       }
       setPending(undefined);
       const saved=response.value;
-      if("body" in saved){
+      if("referenceKind" in saved){
+        setReferenceEdit(undefined);setReferenceRefresh(r=>r+1);setNotice("已单独保存参考原文。");
+      }else if("body" in saved){
         setDay(previous=>previous&&({...previous,value:{...previous.value,history:
           [...previous.value.history.filter(row=>row.revision!==saved.revision),saved].sort((a,b)=>b.revision-a.revision)}}));
         setEditor(saved.state==="confirmed"?undefined:fromSaved(saved));setDirty(false);
@@ -203,10 +241,10 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
   const viewed=viewing?.revisions.find(row=>row.revision===viewing.revision);
   const configured=settingsEdit??value?.settings;
   return <section className="schedule-page daily-report" aria-labelledby="report-title"
-    data-profile-switch-draft={dirty||settingsEdit||locked?"":undefined}>
+    data-profile-switch-draft={dirty||settingsEdit||referenceEdit||locked?"":undefined}>
     <header className="schedule-heading"><div><h1 id="report-title">每日日报</h1><p className="muted">按上海日期整理工作汇报并在本机留档。</p></div>
       <label>日报日期<input type="date" value={date} disabled={locked} onChange={event=>changeDate(event.target.value)}/></label></header>
-    <nav className="report-tabs" aria-label="日报功能">{([["write","编辑日报"],["history","日报历史"],["settings","本机设置"]] as const).map(([key,label])=>
+    <nav className="report-tabs" aria-label="日报功能">{([["write","编辑日报"],["history","日报历史"],["references","交接与公司参考"],["settings","本机设置"]] as const).map(([key,label])=>
       <button type="button" className="secondary" key={key} aria-pressed={tab===key} onClick={()=>setTab(key)}>{label}</button>)}</nav>
     {error&&<p className="notice failure" role="alert">{error}</p>}
     {notice&&<p className="notice success" role="status">{notice}</p>}
@@ -215,13 +253,16 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
       onClick={()=>{setDayError("");setReload(v=>v+1);}}>重新读取</button></p>:<p role="status">正在读取日报…</p>)}
     {tab==="settings"&&configured&&<fieldset className="panel report-settings" disabled={locked}>
       <legend>本机身份与常用事项</legend>
-      <ReportSettingsFields value={configured} onChange={setSettingsEdit}/>
+      <ReportSettingsFields value={configured} onChange={setSettingsEdit} students={students} studentId={libraryStudent} onStudent={setLibraryStudent}/>
       <div className="report-actions">
         <button type="button" disabled={!settingsEdit} onClick={()=>void submit({kind:"settings",requestId:crypto.randomUUID(),
-          expectedRevision:configured.revision,identity:configured.identity,items:configured.items})}>保存本机设置</button>
+          expectedRevision:configured.revision,identity:configured.identity,items:configured.items,combinations:configured.combinations})}>保存本机设置</button>
         {settingsEdit&&<button type="button" className="secondary" onClick={()=>setSettingsEdit(undefined)}>放弃设置修改</button>}
       </div>
     </fieldset>}
+    {tab==="references"&&<DailyReportReferencePanel api={api} date={date} students={students} locked={locked} refresh={referenceRefresh}
+      draft={referenceEdit} onDraft={setReferenceEdit} onSave={draft=>void submit({...draft,kind:"reference",requestId:crypto.randomUUID(),expectedRevision:0})}
+      onCopy={text=>void copy(text)} onShortcut={addReferenceShortcut}/>}
     {tab==="history"&&<>
       <div className="report-fields panel"><label>起始日<input type="date" value={range.from}
         onChange={event=>setRange({...range,from:event.target.value})}/></label>
@@ -232,7 +273,7 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
       {archive?.length===0&&<p className="muted">这段时间尚未留存日报。</p>}
       <div className="report-history">
         {archive&&archive.length>0&&<ul className="report-candidate-list">{archive.map(row=><li key={row.date}>
-          <div><strong>{row.date}</strong><small>{reportTypes[row.type]} · {stateLabel[row.state]} · 第 {row.revision} 版</small></div>
+          <div><strong>{row.date}</strong><small>本人日报 · {reportTypes[row.type]} · {stateLabel[row.state]} · 第 {row.revision} 版</small></div>
           <button type="button" className="secondary" onClick={()=>void viewDate(row.date)}>查看全文</button></li>)}</ul>}
         {viewed&&viewing&&<section className="panel report-history-body">
           <div className="report-heading"><h3>{viewed.date} · {stateLabel[viewed.state]}</h3>
@@ -254,9 +295,10 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
       </div>
       <div className="report-layout" data-editing={canEdit}>
         {editor&&<fieldset className="report-editor" disabled={locked} aria-label="结构化编辑">
-          <ReportFields date={date} value={editor.draft} settings={value.settings} facts={facts} onChange={update}/>
+          <ReportFields date={date} value={editor.draft} settings={value.settings} facts={facts} onChange={update} onSaveCombination={storeCombination}/>
           <ReportReferences key={date} api={api} date={date} students={students} settings={value.settings} facts={facts}
-            factsError={factsError} loading={loadingFacts} onLoad={()=>void loadFacts()} slots={editor.draft.slots} onInsert={insert}/>
+            factsError={factsError} loading={loadingFacts} onLoad={()=>void loadFacts()} slots={editor.draft.slots} onInsert={insert}
+            onUseCombination={useCombination} onManageStudent={id=>{setLibraryStudent(id);setTab("settings");}}/>
           <details className="report-section"><summary>参考最近同类日报</summary>
             <button type="button" className="secondary" disabled={readingRecent} onClick={()=>void findRecent()}>查找最近同类日报</button>
             {recent===null&&<p className="muted">暂未找到较早的同类确认版。</p>}
@@ -266,7 +308,8 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
               <details><summary>查看历史原文，可选择需要的句子</summary><pre className="report-paper report-historical">{recent.body}</pre></details>
               <ul className="report-candidate-list">{recent.draft.slots.flatMap(slot=>slot.items.filter(item=>item.state==="ready"&&item.text.trim())).map(item=>
                 <li key={item.id}><strong>{item.text}</strong><button type="button" className="secondary" onClick={()=>insert("",{
-                  text:item.text,status:"历史参考",ref:{kind:"history",id:recent.date+"/"+item.id,revision:String(recent.revision),studentIds:item.ref?.studentIds??[]},
+                  text:item.text,status:"历史参考",category:reportItemCategory(item),
+                  ref:{kind:"history",id:recent.date+"/"+item.id,revision:String(recent.revision),studentIds:item.ref?.studentIds??[]},
                 },true)}>引用待核对</button></li>)}</ul>
             </>}
           </details>
@@ -305,7 +348,7 @@ export function DailyReportPanel({api,students,visible}:{api:WorkspaceApi;studen
             <button type="button" className="secondary" disabled={locked} onClick={()=>save("draft")}>保存草稿</button>
             <button type="button" disabled={locked||!body.trim()||reviewItems>0} onClick={()=>save("confirmed")}>确认留档</button>
             {!locked&&(dirty||dayError||latest?.state==="confirmed")&&<button type="button" className="secondary" onClick={()=>{
-              if(!dirty||window.confirm("放弃未保存的本次编辑？"))clearAndLoad(date);
+              if(!(dirty||settingsEdit||referenceEdit)||window.confirm("放弃未保存的日报、参考原文或设置？"))clearAndLoad(date);
             }}>恢复已保存版本</button>}
           </div>}
         </section>
