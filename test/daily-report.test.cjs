@@ -30,7 +30,7 @@ test("weekday, full weekend and brief report formatting keep headings, per-slot 
    {...newReportSlot("b","13:00-15:00"),items:[use("合成登记")]}];
  mid.monthWeek="人工确认周次";mid.studentCount="16";mid.summary="合成总结";mid.plan="合成计划";
  assert.equal(renderReportBody(fri,mid),[
-  "合成校区 合成岗位  合成老师","日期：1月8日  星期五","人工确认周次","带生人数：16","工作内容：",
+  "合成校区 合成岗位  合成老师","日期：1月8号  周五","人工确认周次","带生人数：16人","工作内容：",
   "⏰9:00-12:00","1.合成记录一","2.合成记录二","⏰13:00-15:00","1.合成登记","今日总结：","1.合成总结","明日计划：","1.合成计划",
  ].join("\n"));
  const weekend=newReportDraft(sun,defaults,"weekend");
@@ -43,6 +43,7 @@ test("weekday, full weekend and brief report formatting keep headings, per-slot 
   "今日总结：","1.","下周计划：","1.",
  ].join("\n"));
  const brief=renderReportBody(sun,{...weekend,type:"brief"});
+ assert.equal(brief.split("\n")[1],"日期：1月10号  周日");
  assert.equal(brief.split("\n").filter(line=>line.startsWith("⏰")).length,4);
  assert.doesNotMatch(brief,/出勤|课消|数据汇总/);
  const inherited=useReportStructure(sat,defaults,{...mid,todayLessons:"9",summary:"旧总结",nextWeek:true});
@@ -62,7 +63,7 @@ test("campus weekend default prints per-slot heads and keeps manual totals outsi
  draft.plan="休息";
  assert.equal(reportSummaryDraft(draft.slots),"督学管理：合成重复工作；合成课堂整理");
  const expected=[
-  "合成校区 合成岗位  合成老师","日期：1月9日  星期六","1月第2周","带生人数：","工作内容：",
+  "合成校区 合成岗位  合成老师","日期：1月9号  周六","1月第2周","带生人数：","工作内容：",
   "⏰08:00—10:00","应出勤：7","实际出勤：","1.合成重复工作",
   "⏰10:00—12:00","应出勤：","实际出勤：","1.合成重复工作","2.合成课堂整理",
   "⏰14:00—16:00","应出勤：","实际出勤：","1.",
@@ -70,6 +71,12 @@ test("campus weekend default prints per-slot heads and keeps manual totals outsi
   "今日总结：","1.","明日计划：","1.休息","今日课消：","出勤率：","截止目前课消总计：",
  ].join("\n");
  assert.equal(renderReportBody(sat,draft),expected);
+ const campusDate="2026-11-29";
+ for(const [input,printed] of [["20","20人"],["20人","20人"],["２０","２０人"],["",""],["待核对","待核对"]]){
+  assert.deepEqual(renderReportBody(campusDate,{...draft,studentCount:input,monthWeek:"11月第4周（人工确认）"}).split("\n").slice(0,4),
+   ["合成校区 合成岗位  合成老师","日期：11月29号  周日","11月第4周（人工确认）","带生人数："+printed]);
+ }
+ assert.equal(renderReportBody(campusDate,{...draft,type:"weekend",templateVersion:1,studentCount:"20"}).split("\n")[3],"带生人数：20");
  draft.nextWeek=true;draft.branchRate="已核对的人工值";draft.branchLessonTotal="合成校区累计";
  assert.match(renderReportBody(sat,draft),/下周计划：\n1.休息\n今日课消：\n出勤率：已核对的人工值/);
  assert.match(renderReportBody(sat,draft),/截止目前课消总计：合成校区累计$/);

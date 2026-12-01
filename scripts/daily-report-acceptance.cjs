@@ -46,6 +46,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  }
  const tab=name=>click(name,".report-tabs button");
  const press=label=>ui('document.querySelector('+JSON.stringify('[aria-label="'+label+'"]')+').click();true');
+ const captureClipboard=()=>main("globalThis.reportClipboard='';"+E+".clipboard.writeText=value=>{globalThis.reportClipboard=value;};true");
  const entry=(date)=>okResult("reportDay",date);
  const okResult=async(name,...args)=>ok(await api(name,...args));
  const preview=()=>ui('document.querySelector(".report-preview pre")?.textContent');
@@ -108,7 +109,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  await click("确认留档",".report-save-actions button");
  await wait(async()=> (await entry(friday)).history[0]?.state==="confirmed","confirmed");
  assert.equal((await entry(friday)).history[0].body,raw);
- await main("globalThis.reportClipboard='';"+E+".clipboard.writeText=value=>{globalThis.reportClipboard=value;};true");
+ await captureClipboard();
  await click("复制全文",".report-preview button");
  assert.equal(await main("globalThis.reportClipboard"),raw);
  await click("修订已确认日报",".report-status button");
@@ -121,6 +122,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  await date(saturday);
  await wait(()=>ui('Boolean(document.querySelector(".report-basics select"))'),"weekend editor");
  assert.equal(await ui('document.querySelector(".report-basics select").value'),"branch");
+ assert.match(await preview(),/^合成校区 合成岗位  合成老师\n日期：\d+月\d+号  周六\n/);
  assert.match(await preview(),/⏰08:00—10:00\n应出勤：\n实际出勤：/);
  await set('.report-slot-heads input[aria-label="时段 1 应出勤"]',"7");
  await click("填入明日休息",".report-reflection button");
@@ -168,7 +170,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  await click("保存草稿",".report-save-actions button");
  await wait(async()=> (await entry(sunday)).history.length===1,"historical reference draft");
  await click("粘贴导入日报",".report-preview button");
- const pasted="  合成导入旧日报\r\n\r\n原样正文：⏰\r\n";
+ const pasted="  合成导入旧日报\r\n\r\n1.原样正文：⏰\r\n3．合成事项: 保留跳号  \r\n\r\n";
  await ui('(()=>{const data=new DataTransfer();data.setData("text/plain",'+JSON.stringify(pasted)+');'+
   'document.querySelector(".report-preview textarea").dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));return true;})()');
  await click("确认留档",".report-save-actions button");
@@ -189,7 +191,7 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  await tab("交接与公司参考");
  await click("粘贴新增参考",".report-reference-archive button");
  await set(".report-reference-archive fieldset input[maxlength='100']","合成交接日报");
- const handover="  合成交接资料\r\n\r\n供学生复核的观察内容  ";
+ const handover="  合成交接资料\r\n\r\n2、供学生复核的观察内容:合成\r\n5.保留标点：和尾空格  ";
  await ui('(()=>{const data=new DataTransfer();data.setData("text/plain",'+JSON.stringify(handover)+');'+
   'document.querySelector(".report-reference-archive fieldset textarea").dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));return true;})()');
  await click("保存参考原文",".report-reference-archive fieldset button");
@@ -206,6 +208,25 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  assert.equal(await ui('document.querySelector(".report-settings select").value'),students[0].id);
  await click("保存本机设置",".report-settings button");
  await wait(async()=> (await entry(sunday)).settings.items.some(row=>row.studentId===students[0].id&&row.source?.id===doc.id),"student clue saved");
+
+ await reopen();
+ await open();await date(sunday);
+ await captureClipboard();
+ await tab("日报历史");
+ await set(".daily-report .report-fields.panel input[type=date]",sunday);
+ await set(".daily-report .report-fields.panel label:nth-of-type(2) input",sunday);
+ await wait(()=>ui('Boolean(document.querySelector(".report-history li button"))'),"pasted report after restart");
+ await click("查看全文",".report-history li button");
+ await wait(()=>ui('Boolean(document.querySelector(".report-history-body pre"))'),"pasted report history after restart");
+ assert.equal(await ui('document.querySelector(".report-history-body pre").textContent'),pasted);
+ await click("复制历史全文",".report-history-body button");
+ assert.equal(await main("globalThis.reportClipboard"),pasted);
+ await tab("交接与公司参考");
+ await wait(()=>ui('Boolean(document.querySelector(".report-reference-archive .report-history li button"))'),"handover after restart");
+ await click("查看参考原文",".report-reference-archive .report-history li button");
+ await wait(()=>ui('Boolean(document.querySelector(".report-reference-archive .report-history-body textarea"))'),"handover read after restart");
+ await click("复制参考原文",".report-reference-archive .report-history-body button");
+ assert.equal(await main("globalThis.reportClipboard"),handover);
 
  await main(E+".dialog.showOpenDialog=async()=>({canceled:false,filePaths:["+JSON.stringify(output)+"]});true");
  const backup=await okResult("exportProtection");
@@ -224,6 +245,6 @@ module.exports=async function acceptDailyReport({main,ui,api,ok,wait,click,selec
  assert.equal(exported.tables.find(item=>item.table==="daily_report_revisions").exportedRows,6);
  assert.equal(exported.tables.find(item=>item.table==="daily_report_references").exportedRows,1);
  return {schema:19,formats:4,versionsPreserved:true,sourceDedup:true,manualBodyPreserved:true,profileSwitchProtection:true,
-  separateHandover:true,studentClueLinked:true,workCombinationSaved:true,historyCopySameText:true,clipboard:"synthetic in-process substitute",
+  separateHandover:true,studentClueLinked:true,workCombinationSaved:true,historyCopySameText:true,originalTextExactAfterRestart:true,clipboard:"synthetic in-process substitute",
   nativeRestoreAndActivation:true,exportTables:50};
 };

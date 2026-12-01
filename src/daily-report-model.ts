@@ -111,9 +111,13 @@ function halfLines(numbers:ReportNumbers):string[]{
 }
 export function renderReportBody(date:string,draft:ReportDraft):string{
   const {campus,role,teacher}=draft.identity;
+  const company=draft.type==="weekend";
+  const dayName="日一二三四五六"[weekday(date)];
+  const count=draft.studentCount.trim();
+  const studentCount=!company&&/^[0-9０-９]+$/u.test(count)?count+"人":draft.studentCount;
   const head=[campus+" "+role+"  "+teacher,
-    "日期："+Number(date.slice(5,7))+"月"+Number(date.slice(8,10))+"日  星期"+"日一二三四五六"[weekday(date)],
-    draft.monthWeek,"带生人数："+draft.studentCount,"工作内容："];
+    "日期："+Number(date.slice(5,7))+"月"+Number(date.slice(8,10))+(company?"日  星期":"号  周")+dayName,
+    draft.monthWeek,"带生人数："+studentCount,"工作内容："];
   const planTitle=draft.nextWeek&&(draft.type==="branch"||weekday(date)===0)?"下周计划：":"明日计划：";
   if(draft.type==="branch")return [...head,...slotLines(draft.slots,true),
     "今日总结：",...numberLines(draft.summary),planTitle,...numberLines(draft.plan),
