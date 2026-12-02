@@ -22,6 +22,7 @@ function describeTarget(path) {
   }
 }
 
+let reported = 0;
 const safeCode = code => typeof code === "string" && /^[A-Z][A-Z0-9_]{0,39}$/.test(code) ? code : null;
 function approvedError(line) {
   const text = line.trim();
@@ -34,9 +35,10 @@ childProcess.spawn = function (file, args, options) {
   if (basename(file).toLowerCase() !== "recovery-io.exe" || !Array.isArray(args)) return spawn.apply(this, arguments);
   const command = args[0];
   const target = describeTarget(args[1]);
-  if (!target?.withinSyntheticRoot) throw new Error("Refusing diagnostics outside the isolated test root.");
+  if (!target?.withinSyntheticRoot) return spawn.apply(this, arguments);
   const defaultLimit = 161 * 1024 * 1024;
-  const maxAffordableBytes = Math.floor(freemem() / 8);
+  const available = Math.min(freemem(), process.availableMemory());
+  const maxAffordableBytes = Math.max(0, Math.floor((available - 128 * 1024 * 1024) / 8));
   const expectedCeiling = command === "publish-business" ? 1024 : defaultLimit;
   const child = spawn.call(this, file, args, options);
   let outputBytes = 0;
@@ -52,10 +54,11 @@ childProcess.spawn = function (file, args, options) {
   child.stdin.on("error", error => { stdinError = safeCode(error.code) ?? "UNKNOWN"; });
   child.on("error", error => { spawnError = safeCode(error.code) ?? "UNKNOWN"; });
   child.on("close", (exitCode, signal) => {
+    if (process.env.SW_NATIVE_DIAG_FULL === "1" && (exitCode === 0 || ++reported > 16)) return;
     const nativeError = stderr.split(/\r?\n/).map(approvedError).filter(Boolean).slice(0, 5);
     console.error("NATIVE_PROBE " + JSON.stringify({
       command, exitCode, signal, stdinError, spawnError, outputBytes, expectedCeiling,
-      outputOverflow: outputBytes > expectedCeiling, freeMemoryAtSpawn: freemem(), memoryEstimate: maxAffordableBytes,
+      outputOverflow: outputBytes > expectedCeiling, availableMemoryAtSpawn: available, memoryEstimate: maxAffordableBytes, outputOverMemoryEstimate: outputBytes > maxAffordableBytes,
       stderrBytes, stderrTruncated: stderrBytes > 768, nativeError, target
     }));
   });

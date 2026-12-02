@@ -20,3 +20,36 @@ jobs:
       - name: Compare fixed commits in separate worktrees on one runner
         shell: pwsh
         run: ./scripts/native-protection-diagnosis.ps1
+
+  exact-workflow-context:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: d2c8ff5ebeb6871467f04ed1b7fd0fdd046c00de
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: "${{ github.sha }}"
+          path: native-diag-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - name: Verify development Node
+        run: npm run preflight
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Reproduce existing database job with bounded native process diagnostics
+        shell: pwsh
+        env:
+          TEMP: "${{ runner.temp }}"
+          TMP: "${{ runner.temp }}"
+          TMPDIR: "${{ runner.temp }}"
+          SW_NATIVE_DIAG_ROOT: "${{ runner.temp }}"
+        run: ./native-diag-tools/scripts/native-protection-diagnosis-exact.ps1
