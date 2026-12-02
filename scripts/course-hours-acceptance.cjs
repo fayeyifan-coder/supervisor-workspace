@@ -86,7 +86,7 @@ module.exports=async function({main,ui,api,ok,wait,click,select,profileShot,E,ou
  await main(E+".dialog.showSaveDialog=async()=>({canceled:false,filePath:"+JSON.stringify(target)+"});true");
  const period={periods:[{label:"合成机构周",from:yesterday,to:yesterday}]};
  assert.equal(await result("courseHoursOutput",period,"xlsx"),target);
- const exported=new Excel.Workbook();await exported.xlsx.readFile(target);
+ const exported=new Excel.Workbook();await exported.xlsx.load(await readFile(target));
  assert.equal(exported.worksheets[0].getCell("A2").value,a.alias);
  await main("globalThis.copiedCourseHours='';"+E+".clipboard.writeText=value=>{globalThis.copiedCourseHours=value;};true");
  await result("courseHoursOutput",period,"copy");

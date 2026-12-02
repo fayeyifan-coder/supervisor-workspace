@@ -53,6 +53,7 @@ function verifyAsar(archive) {
     "build/production-profile.js", "build/production-admission.js", "build/profile-write-gate.js", "build/grade-groups.js",
     "build/daily-report-model.js", "build/daily-report-schema.js", "build/daily-report.js", "build/daily-report-sources.js",
     "build/personal-work.js", "build/personal-work-model.js",
+    "build/attendance-clock.js", "build/course-hours.js", "build/course-hours-model.js", "build/fee-workbook.js",
     "build/backup-status.js", "build/backup-capacity.js", "build/diagnostics.js", "build/score-trend.js", "build/student-overview.js", "build/business-export.js", "build/business-export-schema.js", "build/business-export-files.js", "build/exceljs.runtime.js"];
   const allowed = new Set(["package.json", "build", "dist", "dist/assets", "dist/index.html", ...buildFiles]);
   for (const path of contents) {
