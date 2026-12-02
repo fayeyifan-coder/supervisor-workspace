@@ -345,8 +345,8 @@ export function CourseHoursPanel({api,students,date,studentId,onEditing,onSaved}
       <Feedback operation={operation}/>
       {summary&&<><div className="course-table"><table>
         <thead>
-          <tr><th rowSpan={2}>学生</th><th rowSpan={2}>年级</th>{summary.periods.map((p,i)=><th key={i} colSpan={4}>{p.label}<small>{p.from} 至 {p.to}</small></th>)}<th rowSpan={2}>当前剩余</th></tr>
-          <tr>{summary.periods.flatMap((_,i)=>["在校","实际学习","确认课消","待核对"].map(label=><th key={i+label} className="course-num">{label}</th>))}</tr>
+          <tr><th rowSpan={2}>学生</th><th rowSpan={2}>年级</th>{summary.periods.map((p,i)=><th key={i} colSpan={5}>{p.label}<small>{p.from} 至 {p.to}</small></th>)}<th rowSpan={2}>当前剩余</th></tr>
+          <tr>{summary.periods.flatMap((_,i)=>["在校","实际学习","确认课消","待核对建议","待复核原课消"].map(label=><th key={i+label} className="course-num">{label}</th>))}</tr>
         </thead>
         <tbody>{summary.rows.map(row=><tr key={row.studentId}><th scope="row">{row.alias}</th><td>{row.grade}</td>
           {row.values.map((v,i)=><CourseCells key={i} totals={v}/>)}<td className="course-num">{hoursDisplay(row.remainingMs)}</td></tr>)}</tbody>
@@ -362,5 +362,6 @@ export function CourseHoursPanel({api,students,date,studentId,onEditing,onSaved}
 }
 function CourseCells({totals:v}:{totals:HourSummary["totals"][number]}){
   return <><td className="course-num">{hoursDisplay(v.onsiteMs)}</td><td className="course-num">{hoursDisplay(v.studySeconds===null?null:v.studySeconds*1000)}</td>
-    <td className="course-num">{hoursDisplay(v.confirmedMs)}</td><td className="course-num">{hoursDisplay(v.pendingMs)}{v.incomplete>0&&<small>{v.incomplete} 项待处理</small>}</td></>;
+    <td className="course-num">{hoursDisplay(v.confirmedMs)}</td><td className="course-num">{hoursDisplay(v.pendingMs)}{v.incomplete>0&&<small>{v.incomplete} 项其他待处理</small>}</td>
+    <td className="course-num">{v.reviewCount>0?<>{hoursDisplay(v.reviewMs)}<small>{v.reviewCount} 笔，已含在确认课消中</small></>:"—"}</td></>;
 }

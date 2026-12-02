@@ -99,12 +99,12 @@ export class LocalFeePreviews {
   }
 }
 function columnHeads(summary:HourSummary){
-  return ["学生","年级",...summary.periods.flatMap(p=>["在校小时","学习小时","确认课消小时","待核对建议小时","待处理项"]
+  return ["学生","年级",...summary.periods.flatMap(p=>["在校小时","学习小时","确认课消小时","待核对建议小时","待复核原课消小时","待复核原课消笔数","其他待处理项"]
     .map(metric=>p.label+" "+p.from+" 至 "+p.to+" "+metric)),"当前剩余小时"];
 }
 function dataRows(summary:HourSummary){
   return summary.rows.map(row=>[row.alias,row.grade,...row.values.flatMap(v=>[v.onsiteMs/3600000,
-    v.studySeconds===null?null:v.studySeconds/3600,v.confirmedMs/3600000,v.pendingMs/3600000,v.incomplete]),
+    v.studySeconds===null?null:v.studySeconds/3600,v.confirmedMs/3600000,v.pendingMs/3600000,v.reviewMs/3600000,v.reviewCount,v.incomplete]),
     row.remainingMs===null?null:row.remainingMs/3600000]);
 }
 export function courseHoursText(summary:HourSummary){

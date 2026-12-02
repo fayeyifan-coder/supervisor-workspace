@@ -116,6 +116,18 @@ export function readFeeView(db:DatabaseSync,rawId:unknown,now=Date.now()):FeeVie
   const data=entries(db,id);
   return {terms:terms(db,id),entries:data,remainingMs:remaining(data,on),cutoff:openingAt(data,on)?.date??null};
 }
+type VisitSource=Pick<BillableVisit,"kind"|"id"|"revision">;
+function sameSource(basis:AttendanceBasis|null,visit:VisitSource){
+  return basis?.kind===visit.kind&&basis.id===visit.id&&basis.revision===visit.revision;
+}
+function correctedGroupSources(ops:DatabaseSync,id:string){
+  // A confirmed attribution correction links the old and new visit in the immutable group revisions.
+  const rows=ops.prepare(`WITH RECURSIVE sources(id) AS (
+    SELECT ? UNION SELECT v.related_visit_id FROM attendance_group_visit_versions v JOIN sources s ON v.visit_id=s.id
+    WHERE v.event='correction' AND v.related_visit_id IS NOT NULL
+  ) SELECT id FROM sources`).all(id);
+  return new Set(rows.map(row=>String(row.id)));
+}
 export function readFeeDay(m1:DatabaseSync,ops:DatabaseSync,rawDate:unknown,studentIds:readonly string[],now=Date.now()):FeeDay{
   const on=hasDate(rawDate);
   const today=shanghaiParts(now).date;
@@ -139,28 +151,41 @@ export function readFeeDay(m1:DatabaseSync,ops:DatabaseSync,rawDate:unknown,stud
     WHERE status='attended' AND check_in_at>=? AND check_in_at<?`).all(start,start+maxDay) as unknown as
     Pick<BillableVisit,"id"|"studentId"|"revision"|"inAt"|"outAt">[];
   for(const v of precise)if(!present.has(v.id))normalized.push({...v,kind:"precise",date:on,studySeconds:null,relatedGroups:[],certain:false});
-  const types:FeeDay["types"]={},views=new Map<string,FeeView>();
+  const types:FeeDay["types"]={},balances=new Map<string,{cutoff:string|null;charges:HourEntry[]}>();
+  const correctedGroups=new Map<string,Set<string>>();
   const reviews=new Map<string,HourEntry>();
   const ids=new Set([...studentIds,...normalized.map(v=>v.studentId)]);
   for(const id of ids){
     const term=terms(m1,id),data=entries(m1,id);
     types[id]=termAt(term,on)?.type??"unknown";
-    views.set(id,{terms:term,entries:data,remainingMs:remaining(data,on),cutoff:openingAt(data,today)?.date??null});
-    for(const item of currentCharges(data))if(item.date===on&&!normalized.some(v=>v.id===item.basis?.id&&v.revision===item.basis.revision&&v.certain))
+    const charges=currentCharges(data);
+    balances.set(id,{cutoff:openingAt(data,today)?.date??null,charges});
+    for(const item of charges)if(item.date===on&&!normalized.some(v=>v.studentId===id&&sameSource(item.basis,v)&&v.certain))
       reviews.set(item.id,item);
   }
   const visits=normalized.map((v):BillableVisit=>{
-    const view=views.get(v.studentId)!;
+    const view=balances.get(v.studentId)!;
     const onsiteMs=v.inAt===null||v.outAt===null||v.outAt<v.inAt?null:v.outAt-v.inAt;
-    const related=[v.id,...v.relatedGroups];
-    const entry=currentCharges(view.entries).find(e=>e.date===on&&e.basis&&related.includes(e.basis.id))??null;
+    const groups=v.kind==="group"?[v.id]:v.relatedGroups;
+    const matching=view.charges.filter(e=>{
+      const basis=e.basis;
+      if(!basis)return false;
+      if(e.date===on&&(basis.kind===v.kind&&basis.id===v.id||
+        v.inAt!==null&&v.outAt!==null&&(basis.inAt===v.inAt&&basis.outAt===v.outAt||
+          Math.max(basis.inAt,v.inAt)<Math.min(basis.outAt,v.outAt))))return true;
+      if(basis.kind!=="group"||!groups.length)return false;
+      let sources=correctedGroups.get(basis.id);
+      if(!sources){sources=correctedGroupSources(ops,basis.id);correctedGroups.set(basis.id,sources);}
+      return groups.some(id=>sources.has(id));
+    });
+    const changed=matching.filter(e=>!sameSource(e.basis,v));
+    const entry=changed[0]??matching[0]??null;
     const overlaps=normalized.some(other=>other.id!==v.id&&other.studentId===v.studentId&&v.inAt!==null&&other.inAt!==null&&
-      v.inAt<(other.outAt??Infinity)&&other.inAt<(v.outAt??Infinity));
+      Math.max(v.inAt,other.inAt)<Math.min(v.outAt??Infinity,other.outAt??Infinity));
     const blocked=!v.certain||unresolved.has(v.id)||overlaps;
     const status=types[v.studentId]!=="package"?"notPackage":blocked?"conflict":onsiteMs===null?"missingTime":
-      entry&&(entry.basis?.id!==v.id||entry.basis.revision!==v.revision)?"review":
-      entry?"confirmed":!view.cutoff?"missingBalance":on<=view.cutoff?"priorBalance":"pending";
-    if(entry&&(status==="review"||blocked))reviews.set(entry.id,entry);
+      changed.length?"review":entry?"confirmed":!view.cutoff?"missingBalance":on<=view.cutoff?"priorBalance":"pending";
+    for(const item of blocked?matching:changed)reviews.set(item.id,item);
     return {kind:v.kind,id:v.id,studentId:v.studentId,date:on,revision:v.revision,inAt:v.inAt,outAt:v.outAt,onsiteMs,
       studySeconds:v.studySeconds,status,entry};
   });
@@ -216,6 +241,7 @@ export function writeFeeChange(m1:DatabaseSync,ops:DatabaseSync,raw:unknown,sour
   if(change.kind==="charge"){
     const day=readFeeDay(m1,ops,change.date,[studentId],now);
     const visit=day.visits.find(v=>v.studentId===studentId&&v.id===change.basis.id&&v.kind===change.basis.kind);
+    if(visit?.status==="review")return conflict("该次到课关联未撤销的原课消。请核对并撤销原课消后再确认。");
     if(!visit||visit.revision!==change.basis.revision||visit.status!=="pending"||visit.onsiteMs===null||visit.inAt===null||
       visit.outAt===null||visit.outAt>now)return conflict("考勤、余额或原课消已变化。请重新读取并核对。");
     if(change.nonBillableMs>visit.onsiteMs||
@@ -233,7 +259,7 @@ function coursePeriod(raw:unknown):CoursePeriod{
   if(label.length>30||to<from||to>shiftDate(from,62))return invalid("请选择 63 天内的日期，并填写机构周期名称。");
   return {from,to,label};
 }
-const blankTotals=():CourseTotals=>({onsiteMs:0,studySeconds:null,confirmedMs:0,pendingMs:0,incomplete:0});
+const blankTotals=():CourseTotals=>({onsiteMs:0,studySeconds:null,confirmedMs:0,pendingMs:0,reviewMs:0,reviewCount:0,incomplete:0});
 export function summarizeCourseHours(m1:DatabaseSync,ops:DatabaseSync,students:Student[],raw:unknown,now=Date.now()):HourSummary{
   const input=asObject(raw);
   if(!Array.isArray(input.periods)||input.periods.length===0||input.periods.length>6)return invalid("每次选择 1 至 6 个统计区间。");
@@ -248,28 +274,37 @@ export function summarizeCourseHours(m1:DatabaseSync,ops:DatabaseSync,students:S
   const ids=relevant.map(x=>x.s.id);
   const all=periods.map(period=>{
     const visits=new Map<string,BillableVisit[]>();
+    const reviews=new Map<string,HourEntry[]>();
     for(let on=period.from;on<=period.to;on=shiftDate(on,1)){
-      for(const visit of readFeeDay(m1,ops,on,ids,now).visits)if(visit.status!=="notPackage")
+      const day=readFeeDay(m1,ops,on,ids,now);
+      for(const visit of day.visits)if(visit.status!=="notPackage")
         visits.set(visit.studentId,[...(visits.get(visit.studentId)??[]),visit]);
+      // Attribute the original ledger entry to its own date even when the replacement crossed dates.
+      for(const entry of day.reviews)if(entry.date===on)
+        reviews.set(entry.studentId,[...(reviews.get(entry.studentId)??[]),entry]);
     }
-    return visits;
+    return {visits,reviews};
   });
   const rows=relevant.map(({s,ledger})=>({studentId:s.id,alias:s.alias,grade:s.grade,remainingMs:remaining(ledger,today),values:
     periods.map((p,i)=>{
       const result=blankTotals();
-      for(const v of all[i].get(s.id)??[]){
+      for(const v of all[i].visits.get(s.id)??[]){
         if(v.status==="conflict"){result.incomplete++;continue;}
         result.onsiteMs+=v.onsiteMs??0;
         if(v.studySeconds!==null)result.studySeconds=(result.studySeconds??0)+v.studySeconds;
         if(v.status==="pending")result.pendingMs+=v.onsiteMs??0;
-        if(v.onsiteMs===null||v.status==="review"||v.status==="missingBalance")result.incomplete++;
+        if(v.onsiteMs===null||v.status==="review"&&v.entry?.date!==v.date||v.status==="missingBalance")result.incomplete++;
       }
       result.confirmedMs=currentCharges(ledger).filter(e=>e.date>=p.from&&e.date<=p.to).reduce((sum,e)=>sum+e.quantityMs,0);
+      const reviews=all[i].reviews.get(s.id)??[];
+      result.reviewCount=reviews.length;
+      result.reviewMs=reviews.reduce((sum,e)=>sum+e.quantityMs,0);
       return result;
     })}));
   const totals=periods.map((_,i)=>rows.reduce((sum,row)=>{
     const value=row.values[i];
     return {onsiteMs:sum.onsiteMs+value.onsiteMs,confirmedMs:sum.confirmedMs+value.confirmedMs,pendingMs:sum.pendingMs+value.pendingMs,
+      reviewMs:sum.reviewMs+value.reviewMs,reviewCount:sum.reviewCount+value.reviewCount,
       incomplete:sum.incomplete+value.incomplete,studySeconds:sum.studySeconds===null&&value.studySeconds===null?null:
         (sum.studySeconds??0)+(value.studySeconds??0)};
   },blankTotals()));

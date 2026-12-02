@@ -2,7 +2,7 @@ const assert=require("node:assert/strict");
 const {randomUUID}=require("node:crypto");
 const {readFile,writeFile}=require("node:fs/promises");
 const {join}=require("node:path");
-const {shanghaiParts,shiftDate}=require("../build/schedule-calendar.js");
+const {shanghaiMinute,shanghaiParts,shiftDate,mondayOf}=require("../build/schedule-calendar.js");
 const {validateProtection}=require("../build/offline-protection.js");
 const Excel=require("../build/exceljs.runtime.js");
 
@@ -61,6 +61,34 @@ module.exports=async function({main,ui,api,ok,wait,click,select,profileShot,E,ou
  await click("确认入账",clockTab+" fieldset button");
  await wait(async()=>(await result("feeView",a.id)).remainingMs===29700000,"recorded debit");
 
+ const prior=(await result("feeDay",yesterday)).visits.find(v=>v.status==="confirmed");
+ const attendance={studentId:a.id,date:yesterday};
+ await result("attendanceClock",{...attendance,kind:"cancel",id:prior.id,requestId:randomUUID(),
+  expectedRevision:prior.revision,reason:"合成撤销原到离校记录"});
+ const reviewPeriod={periods:[{label:"合成机构周",from:yesterday,to:yesterday}]};
+ const unresolved=(await result("courseHours",reviewPeriod)).totals[0];
+ assert.deepEqual([unresolved.confirmedMs,unresolved.reviewCount,unresolved.reviewMs],[6300000,1,6300000]);
+ const replacement=await result("attendanceClock",{...attendance,kind:"correction",id:randomUUID(),requestId:randomUUID(),
+  expectedRevision:0,inAt:prior.inAt,outAt:prior.outAt,reason:"合成替代到离校记录"});
+ const renewedCharge={...attendance,kind:"charge",requestId:randomUUID(),basis:{id:replacement.id,kind:"clock",revision:replacement.revision},
+  quantityMs:6300000,nonBillableMs:450000,reason:"合成人工课时确认"};
+ const duplicate=await api("feeSave",renewedCharge);
+ assert.equal(duplicate.ok,false);
+ assert.equal(duplicate.code,"conflict");
+ assert.equal((await result("feeView",a.id)).remainingMs,29700000);
+ const review=(await result("feeDay",yesterday));
+ assert.equal(review.visits.find(v=>v.id===replacement.id).status,"review");
+ assert.equal(review.reviews[0].id,prior.entry.id);
+ await click("课包课时",".group-attendance-head button");
+ await wait(()=>ui('document.querySelector(".course-section")?.textContent.includes("1 笔，已含在确认课消中")'),"old debit visible in statistics");
+ await profileShot("course-hours-review.png");
+ await result("feeSave",{kind:"reverse",studentId:a.id,requestId:randomUUID(),entryId:prior.entry.id,reason:"合成确认替代记录"});
+ assert.equal((await result("feeSave",{...renewedCharge,requestId:randomUUID()})).remainingMs,29700000);
+ await go("学生档案");
+ await go("今日到课");
+ await wait(()=>has(".group-attendance-head"),"return to attendance");
+ await set(".group-filter input[type=date]",yesterday);
+ await wait(()=>ui('document.querySelector(".group-attendance-head").textContent.includes('+JSON.stringify(yesterday)+')'),"return to date");
  await click("课包课时",".group-attendance-head button");
  await wait(()=>ui('document.querySelector(".course-section")?.textContent.includes("1.75 小时")'),"course summary");
  await profileShot("course-hours.png");
@@ -102,6 +130,27 @@ module.exports=async function({main,ui,api,ok,wait,click,select,profileShot,E,ou
  await wait(async()=>(await result("reportDay",yesterday)).history.length===original.length+1,"report note");
  assert.equal((await result("reportDay",yesterday)).history[0].draft.todayLessons,"");
  await profileShot("report-course-hours.png");
+ // Arrange historical times only inside the isolated packaged process.
+ const week=shiftDate(mondayOf(today),-7),wed=shiftDate(week,2),fri=shiftDate(week,4);
+ const setClock=at=>main(`Date.now=()=>${at};true`);
+ await main("globalThis.acceptanceSystemTime=Date.now;true");
+ let exact;
+ try{
+  await setClock(shanghaiMinute(week,"10:00"));
+  exact=await result("saveSchedulePlan",{kind:"regular",id:randomUUID(),studentId:b.id,requestId:randomUUID(),expectedRevision:0,
+   startAt:shanghaiMinute(fri,"09:00"),endAt:shanghaiMinute(fri,"11:00")});
+  await setClock(shanghaiMinute(fri,"09:00"));
+  const change={id:exact.id,attendanceId:exact.id,studentId:b.id,command:"recordAttendance"};
+  const signed=await result("applyLearningChange",{...change,requestId:randomUUID(),expectedRevision:exact.revision,action:"checkIn"});
+  await setClock(shanghaiMinute(fri,"11:00"));
+  await result("applyLearningChange",{...change,requestId:randomUUID(),expectedRevision:signed.revision,action:"checkOut"});
+ }finally{await main("Date.now=globalThis.acceptanceSystemTime;delete globalThis.acceptanceSystemTime;true");}
+ const open=await result("attendanceClock",{studentId:b.id,date:wed,kind:"correction",requestId:randomUUID(),id:randomUUID(),
+  expectedRevision:0,inAt:shanghaiMinute(wed,"09:00"),outAt:null,reason:"合成待补录离校"});
+ const combined=await result("groupedAttendanceStats",wed,fri,b.id);
+ assert.deepEqual(combined.visits.map(v=>v.id).sort(),[open.id,exact.id].sort());
+ assert.equal(combined.visits.find(v=>v.id===open.id).checkOut,null);
+ assert.equal((await result("groupedAttendanceStats",fri,fri,b.id)).visits[0].id,exact.id);
  await pick(output);
  const backup=await result("exportProtection");
  assert.equal(validateProtection(await readFile(backup.location)).summary.m1Version,21);
@@ -113,5 +162,5 @@ module.exports=async function({main,ui,api,ok,wait,click,select,profileShot,E,ou
  assert.equal((await result("reportDay",yesterday)).courseHours.dayMs,6300000);
  assert.equal((await result("prepareBusinessExport",{includeSourceText:false})).tables.length,55);
  return {schema:21,quickClock:true,correction:true,chargeReceipt:true,localImport:true,summaryXlsx:true,
-  separateReportNote:true,independentRestoration:true,exportTables:55};
+  replacementDebitProtection:true,crossDateReview:true,separateReportNote:true,independentRestoration:true,exportTables:55};
 };

@@ -109,6 +109,129 @@ test("split group versus exact timing stays unresolved until paired, and a booke
  verifyFeeRecords(db,ops);
 });
 
+function precisePlan(f,studentId,on,from,to){
+ return f.operations.saveAttendancePlan({id:randomUUID(),studentId,requestId:randomUUID(),expectedRevision:0,
+  startAt:shanghaiMinute(on,from),endAt:shanghaiMinute(on,to)});
+}
+function completePrecise(f,plan,on,from,to){
+ const identity={id:plan.id,studentId:plan.studentId};
+ const arrival=f.operations.recordAttendance({...identity,requestId:randomUUID(),expectedRevision:plan.revision,
+  action:"checkIn",at:shanghaiMinute(on,from)});
+ return f.operations.recordAttendance({...identity,requestId:randomUUID(),expectedRevision:arrival.revision,
+  action:"checkOut",at:shanghaiMinute(on,to)});
+}
+
+test("v0.7.2 review: replaced clock identity cannot debit the same visit twice",async t=>{
+ const {f,a,db,ops,fee,clock,record,save}=sandbox(t);
+ fee(a,"package",{date:cutoff,quantityMs:100*hour});
+ const inAt=shanghaiMinute(day,"09:00"),outAt=shanghaiMinute(day,"11:00");
+ const original=clock(a,{inAt,outAt});
+ const charged=record(original);
+ const charge=charged.entries.find(x=>x.kind==="charge");
+ assert.equal(charged.remainingMs,98*hour);
+ f.operations.saveAttendanceClock({kind:"cancel",requestId:randomUUID(),id:original.id,studentId:a.id,
+  date:day,expectedRevision:original.revision,reason:"合成撤销"});
+ const beforeReplacement=readFeeDay(db,ops,day,[a.id]);
+ const summary=()=>summarizeCourseHours(db,ops,f.m1.students(),{periods:[{label:"合成区间",from:day,to:day}]});
+ const orphanTotals=summary().totals[0];
+ const replacement=clock(a,{inAt,outAt});
+ assert.notEqual(replacement.id,original.id);
+ assert.throws(()=>record(replacement),{code:"conflict"});
+ assert.equal(readFeeView(db,a.id).remainingMs,98*hour);
+ assert.deepEqual(beforeReplacement.visits,[]);
+ assert.deepEqual(beforeReplacement.reviews.map(e=>e.id),[charge.id]);
+ assert.deepEqual([orphanTotals.confirmedMs,orphanTotals.reviewCount,orphanTotals.reviewMs],[2*hour,1,2*hour]);
+ const review=readFeeDay(db,ops,day,[a.id]);
+ assert.equal(review.visits[0].status,"review");
+ assert.equal(review.visits[0].entry.id,charge.id);
+ assert.deepEqual(review.reviews.map(e=>e.id),[charge.id]);
+ assert.match(courseHoursText(summary()),/待复核原课消小时.*待复核原课消笔数/);
+ const workbook=new Excel.Workbook(); await workbook.xlsx.load(await courseHoursWorkbook(summary()));
+ assert.deepEqual([workbook.worksheets[0].getCell("G2").value,workbook.worksheets[0].getCell("H2").value],[2,1]);
+ const independent=clock(a,{inAt:outAt,outAt:shanghaiMinute(day,"12:00")});
+ assert.equal(record(independent).remainingMs,97*hour);
+ const independentCharge=readFeeView(db,a.id).entries.find(e=>e.basis?.id===independent.id);
+ save({kind:"reverse",requestId:randomUUID(),studentId:a.id,entryId:independentCharge.id,reason:"合成独立课消撤销"});
+ save({kind:"reverse",requestId:randomUUID(),studentId:a.id,entryId:charge.id,reason:"合成替代记录核对"});
+ const final=record(replacement);
+ assert.equal(final.remainingMs,98*hour);
+ assert.equal(final.entries.find(e=>e.id===charge.id).basis.id,original.id);
+ assert(final.entries.some(e=>e.reverses===charge.id));
+ assert.equal(summary().totals[0].reviewCount,0);
+ verifyFeeRecords(db,ops);
+ validateProtection(f.capture());
+});
+
+test("v0.7.2 review: departed group source blocks an overlapping precise replacement",t=>{
+ const {f,a,db,ops,fee,save}=sandbox(t);
+ t.mock.method(Date,"now",()=>shanghaiMinute(cutoff,"19:00"));
+ const plan=precisePlan(f,a.id,day,"09:00","11:00");
+ t.mock.method(Date,"now",()=>now);
+ fee(a,"package",{date:cutoff,quantityMs:100*hour});
+ const group=f.operations.groupedAttendance();
+ const apply=change=>group.apply({...change,requestId:randomUUID()});
+ const first=apply({kind:"visit",studentId:a.id,date:day,slot:"day",expectedRevision:0,add:true}).visit;
+ const recorded=apply({kind:"visit",studentId:a.id,date:day,slot:"day",expectedRevision:first.revision,status:"attended",
+  checkInAt:shanghaiMinute(day,"09:00"),checkOutAt:shanghaiMinute(day,"11:00")}).visit;
+ const confirm=(id,kind,revision)=>save({kind:"charge",requestId:randomUUID(),studentId:a.id,date:day,
+  basis:{id,kind,revision},quantityMs:2*hour,nonBillableMs:0,reason:""});
+ const bill=confirm(recorded.id,"group",recorded.revision).entries.find(e=>e.kind==="charge");
+ apply({kind:"visit",studentId:a.id,date:day,slot:"day",expectedRevision:recorded.revision,status:"pending"});
+ const present=completePrecise(f,plan,day,"09:15","11:15");
+ assert.throws(()=>confirm(present.id,"precise",present.revision),{code:"conflict"});
+ assert.equal(readFeeDay(db,ops,day,[a.id]).reviews[0].id,bill.id);
+ assert.equal(readFeeView(db,a.id).remainingMs,98*hour);
+ save({kind:"reverse",requestId:randomUUID(),studentId:a.id,entryId:bill.id,reason:"合成精确记录替代"});
+ assert.equal(confirm(present.id,"precise",present.revision).remainingMs,98*hour);
+ verifyFeeRecords(db,ops);
+});
+
+test("v0.7.2 review: explicit group attribution correction preserves an unresolved charge across dates",t=>{
+ const {f,a,db,ops,save}=sandbox(t);
+ const wednesday="2027-02-03",tuesday="2027-02-02";
+ save({kind:"term",requestId:randomUUID(),studentId:a.id,expectedRevision:0,type:"package",effectiveOn:tuesday,expiresOn:null,
+  note:"合成补正期初归属",opening:{date:tuesday,quantityMs:100*hour}});
+ const group=f.operations.groupedAttendance();
+ const apply=change=>group.apply({...change,requestId:randomUUID()});
+ const first=apply({kind:"visit",studentId:a.id,date:day,slot:"day",expectedRevision:0,add:true}).visit;
+ const recorded=apply({kind:"visit",studentId:a.id,date:day,slot:"day",expectedRevision:first.revision,status:"attended",
+  checkInAt:shanghaiMinute(day,"09:00"),checkOutAt:shanghaiMinute(day,"11:00")}).visit;
+ const confirm=v=>save({kind:"charge",requestId:randomUUID(),studentId:a.id,date:v.date,
+  basis:{id:v.id,kind:"group",revision:v.revision},quantityMs:2*hour,nonBillableMs:0,reason:""});
+ const bill=confirm(recorded).entries.find(e=>e.kind==="charge");
+ const moved=apply({kind:"transfer",visitId:recorded.id,expectedRevision:recorded.revision,date:wednesday,slot:"day",correctActual:true}).target;
+ assert.equal(moved.checkInAt,null);
+ const retimed=apply({kind:"visit",studentId:a.id,date:wednesday,slot:"day",expectedRevision:moved.revision,status:"attended",
+  checkInAt:shanghaiMinute(wednesday,"09:00"),checkOutAt:shanghaiMinute(wednesday,"11:00")}).visit;
+ assert.throws(()=>confirm(retimed),{code:"conflict"});
+ assert.equal(readFeeDay(db,ops,wednesday,[a.id]).reviews[0].id,bill.id);
+ assert.equal(readFeeDay(db,ops,day,[a.id]).reviews[0].id,bill.id);
+ const total=summarizeCourseHours(db,ops,f.m1.students(),{periods:[{label:"合成机构周",from:wednesday,to:day}]}).totals[0];
+ assert.deepEqual([total.reviewCount,total.reviewMs],[1,2*hour]);
+ verifyFeeRecords(db,ops);
+});
+
+test("v0.7.2 review: open clock does not exclude another Shanghai date but still flags a same-day overlap",t=>{
+ const {f,a,db,ops,clock}=sandbox(t);
+ const wednesday="2027-02-03";
+ t.mock.method(Date,"now",()=>shanghaiMinute("2027-02-02","19:00"));
+ const wed=precisePlan(f,a.id,wednesday,"10:00","11:00");
+ const fri=precisePlan(f,a.id,day,"09:00","11:00");
+ t.mock.method(Date,"now",()=>now);
+ const open=clock(a,{date:wednesday,inAt:shanghaiMinute(wednesday,"09:00"),outAt:null});
+ const friday=completePrecise(f,fri,day,"09:00","11:00");
+ const group=f.operations.groupedAttendance();
+ const ids=stats=>stats.visits.map(v=>v.id).sort();
+ assert.deepEqual(ids(group.stats(wednesday,day,a.id)),[open.id,friday.id].sort());
+ assert.deepEqual(ids(group.stats(wednesday,day,a.id)),[...ids(group.stats(wednesday,wednesday,a.id)),...ids(group.stats(day,day,a.id))].sort());
+ assert.equal(group.stats(wednesday,wednesday,a.id).visits[0].checkOut,null);
+ assert.equal(readFeeDay(db,ops,wednesday,[a.id]).visits[0].outAt,null);
+ completePrecise(f,wed,wednesday,"10:00","11:00");
+ assert.equal(group.stats(wednesday,wednesday,a.id).count,0);
+ assert.deepEqual(ids(group.stats(wednesday,day,a.id)),[friday.id]);
+ assert(readFeeDay(db,ops,wednesday,[a.id]).visits.every(v=>v.outAt!==null||v.id===open.id));
+});
+
 test("one continuous weekend visit can reconcile both half-day entries without duplicate elapsed time",t=>{
  const sunday="2027-02-07",lastDay="2027-02-06";
  t.mock.method(Date,"now",()=>shanghaiMinute(sunday,"19:00"));

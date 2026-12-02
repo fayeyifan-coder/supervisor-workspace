@@ -43,7 +43,7 @@ export interface BillableVisit {
 }
 export interface FeeDay { types: Record<string, FeeType>; visits: BillableVisit[]; reviews: HourEntry[]; clockHistory?:ClockVisit[] }
 export interface CoursePeriod { label: string; from: string; to: string }
-export interface CourseTotals { onsiteMs: number; studySeconds: number | null; confirmedMs: number; pendingMs: number; incomplete: number }
+export interface CourseTotals { onsiteMs: number; studySeconds: number | null; confirmedMs: number; pendingMs: number; reviewMs: number; reviewCount: number; incomplete: number }
 export interface HourSummary {
   periods: CoursePeriod[];
   rows: { studentId: string; alias: string; grade: string; remainingMs: number | null; values: CourseTotals[] }[];

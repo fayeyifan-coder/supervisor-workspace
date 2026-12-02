@@ -121,8 +121,10 @@ export function confirmedGroupFacts(db:DatabaseSync,from:string,to:string,studen
   const conflicts=matchConflicts(db,g,e,"actual",from,to);
   const pending=new Set(conflicts.filter(row=>!row.choice).flatMap(row=>[row.preciseId,row.visitId]));
   for(const clock of e.filter(item=>item.clock)){
+    const date=shanghaiParts(clock.checkIn!).date;
     for(const precise of e.filter(item=>!item.clock&&item.studentId===clock.studentId)){
-      if(clock.checkIn!<(precise.checkOut??Infinity)&&precise.checkIn!<(clock.checkOut??Infinity)){
+      if(shanghaiParts(precise.checkIn!).date!==date)continue;
+      if(Math.max(clock.checkIn!,precise.checkIn!)<Math.min(clock.checkOut??Infinity,precise.checkOut??Infinity)){
         pending.add(clock.id);pending.add(precise.id);
       }
     }
