@@ -1,0 +1,22 @@
+name: Native protection diagnosis
+on:
+  push:
+    branches: [diagnose/v072-native-windows]
+permissions:
+  contents: read
+jobs:
+  compare-native-protection:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - name: Compare fixed commits in separate worktrees on one runner
+        shell: pwsh
+        run: ./scripts/native-protection-diagnosis.ps1
