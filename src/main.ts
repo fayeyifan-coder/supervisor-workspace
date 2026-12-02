@@ -1230,14 +1230,15 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   await window.loadURL(page);
 }
 
-function prepareProfile(profileName: string, format: ProtectionFormat): string {
+function prepareProfile(profileName: string, format: ProtectionFormat, hostedSmoke: boolean): string {
   if (process.platform !== "win32") throw new Error("MVP 验收使用本机 D 盘。");
   // Recovery artifacts and managed active copies enter only via the explicit activation route.
   requireSupportedProfileOpen(profileName);
-  let path = "D:\\";
-  for (const [index, part] of ["Codex-Development", "Temp", ...originalProfileSegments(profileName, format)].entries()) {
+  let path = hostedSmoke ? "C:\\" : "D:\\";
+  const rootSegments = hostedSmoke ? ["sw-ci-native"] : ["Codex-Development", "Temp"];
+  for (const [index, part] of [...rootSegments, ...originalProfileSegments(profileName, format)].entries()) {
     path = join(path, part);
-    ensureDirectory(path, index >= 2);
+    ensureDirectory(path, index >= rootSegments.length);
   }
   requireSupportedProfileOpen(profileName, ["restore.ready", "recovery", "activation.approved"].some(name =>
     Boolean(lstatSync(join(path, name), { throwIfNoEntry: false }))));
@@ -1363,7 +1364,10 @@ try {
     (syntheticM2CProfile && isParentFollowUpProfile(profileName) ? 3
       : syntheticM2CProfile && isStudentEditProfile(profileName) ? 2 : 1);
   const format: ProtectionFormat = m1Version >= 2 || (syntheticM2CProfile && /^sw-r2a-[a-z0-9-]+$/.test(profileName)) ? 2 : 1;
-  const profile = installed?.profile ?? prepareProfile(profileName, format);
+  // Hosted Windows runners can provision a ReFS D: volume. Keep the synthetic smoke profile on NTFS.
+  const hostedSmoke = syntheticM2CProfile && /^sw-services-v6-maintenance-[a-f0-9]{32}$/.test(profileName) &&
+    process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted" && process.env.RUNNER_OS === "Windows";
+  const profile = installed?.profile ?? prepareProfile(profileName, format, hostedSmoke);
   const owner = installed?.owner ?? dirname(profile);
   const userData = join(profile, "chromium");
   app.setPath("userData", userData);

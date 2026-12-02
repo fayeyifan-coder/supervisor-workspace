@@ -6,7 +6,7 @@ if(Test-Path -LiteralPath $out){throw 'Output already exists; keep evidence and 
 if((& git -C $source rev-parse HEAD).Trim() -cne $SourceCommit -or (& git -C $source status --porcelain)){throw 'Source is not the fixed clean checkout'}
 if((& node --version).Trim() -cne 'v24.19.0' -or (& npm.cmd --version).Trim() -cne '11.17.0'){throw 'Locked development Node/npm required'}
 New-Item -ItemType Directory -Path $out|Out-Null
-$temp=if($env:GITHUB_ACTIONS -ceq 'true'){$env:RUNNER_TEMP}else{'D:\Codex-Development\Temp\supervisor-workspace-mvp\runtime'}
+$temp=if($env:GITHUB_ACTIONS -ceq 'true'){& (Join-Path $PSScriptRoot 'Initialize-WindowsCiTemp.ps1')}else{'D:\Codex-Development\Temp\supervisor-workspace-mvp\runtime'}
 if(!$temp){throw 'Approved temporary root unavailable'}
 New-Item -ItemType Directory -Path $temp -Force|Out-Null
 $saved=@{};foreach($key in @('TEMP','TMP','TMPDIR')){$saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process');[Environment]::SetEnvironmentVariable($key,$temp,'Process')}

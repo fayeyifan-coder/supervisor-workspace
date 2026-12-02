@@ -14,7 +14,12 @@ function testTempRoot() {
   assert.equal(process.platform, "win32");
   const hostedWindows = process.env.GITHUB_ACTIONS === "true" &&
     process.env.RUNNER_ENVIRONMENT === "github-hosted" && process.env.RUNNER_OS === "Windows";
-  const expected = hostedWindows ? process.env.RUNNER_TEMP : "D:\\Codex-Development\\Temp\\supervisor-workspace-mvp\\runtime";
+  if (hostedWindows) {
+    assert.match(process.env.GITHUB_RUN_ID ?? "", /^\d+$/);
+    assert.match(process.env.GITHUB_RUN_ATTEMPT ?? "", /^\d+$/);
+  }
+  const expected = hostedWindows ? join("C:\\sw-ci-native", process.env.GITHUB_RUN_ID + "-" + process.env.GITHUB_RUN_ATTEMPT)
+    : "D:\\Codex-Development\\Temp\\supervisor-workspace-mvp\\runtime";
   assert.match(expected ?? "", /^[A-Za-z]:\\/, "An approved local Windows temp root is required");
   const allowed = realpathSync.native(expected);
   assert.equal(relative(expected, allowed), "", "The temp root must not redirect");

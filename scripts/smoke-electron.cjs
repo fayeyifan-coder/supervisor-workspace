@@ -16,7 +16,13 @@ assert.equal(basename(exe), development ? "electron.exe" : "SupervisorWorkspace-
 assert(!/^D:\\(?:SupervisorWorkspace|Codex-Development\\Builds\\sw-production-admission-)/i.test(exe));
 const workspace = development ? realpathSync.native(resolve(workspaceArg)) : undefined;
 const profileName = "sw-services-v6-maintenance-" + randomUUID().replaceAll("-", "");
-const syntheticRoot = "D:\\Codex-Development\\Temp";
+const hostedWindows = process.env.GITHUB_ACTIONS === "true" &&
+  process.env.RUNNER_ENVIRONMENT === "github-hosted" && process.env.RUNNER_OS === "Windows";
+const syntheticRoot = hostedWindows ? "C:\\sw-ci-native" : "D:\\Codex-Development\\Temp";
+if (hostedWindows) {
+  assert.match(realpathSync.native(tmpdir()), /^C:\\sw-ci-native\\\d+-\d+$/i,
+    "Hosted smoke needs the verified NTFS test directory");
+}
 const owner = join(syntheticRoot, "sw-student-services-profiles", profileName);
 assert(!existsSync(owner));
 mkdirSync(syntheticRoot, { recursive: true });

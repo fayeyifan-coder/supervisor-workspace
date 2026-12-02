@@ -29,12 +29,13 @@ jobs:
         run: npm ci
       - name: Type check
         run: npm run typecheck
+      - name: Prepare verified NTFS test directory
+        shell: pwsh
+        run: |
+          $root = & ./scripts/Initialize-WindowsCiTemp.ps1
+          foreach ($key in "TEMP", "TMP", "TMPDIR") { "$key=$root" >> $env:GITHUB_ENV }
       - name: Test database
         run: npm test
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-          TMPDIR: ${{ runner.temp }}
       - name: Build desktop application
         run: npm run build
       - name: Package and verify the MVP desktop preview
