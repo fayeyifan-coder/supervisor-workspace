@@ -8,6 +8,7 @@ import {ReportFields,ReportReferences,ReportSettingsFields} from "./DailyReportF
 import {DailyReportReferencePanel,type ReferenceEdit} from "./DailyReportReferencePanel";
 import {shanghaiParts} from "./schedule-calendar";
 import type {PersonalShift} from "./personal-work-model";
+import {hoursDisplay} from "./course-hours-model";
 import "./daily-report.css";
 
 type Editor={draft:ReportDraft;manualBody:string|null;origin:ReportRevision["origin"]};
@@ -42,6 +43,8 @@ export function DailyReportPanel({api,students,visible,personalEnabled=false}:{a
   const shift=activeShift?.date===date?activeShift.shift:value?.shift;
   const latest=value?.history[0];
   const body=editor?(editor.manualBody??renderReportBody(date,editor.draft)):(latest?.body??"");
+  const course=value?.courseHours;
+  const courseLine=course?"课包已确认课消："+hoursDisplay(course.dayMs)+"（当日） · "+hoursDisplay(course.monthMs)+"（当月）":"";
   const canEdit=Boolean(value&&editor);
   const locked=Boolean(pending||saving);
   const reviewItems=editor?.draft.slots.flatMap(slot=>slot.items).filter(item=>item.state==="review").length??0;
@@ -68,6 +71,15 @@ export function DailyReportPanel({api,students,visible,personalEnabled=false}:{a
     }
     return()=>{alive=false;};
   },[api,date,visible,value,reload]);
+  useEffect(()=>{
+    if(!visible||!value?.courseHours)return;
+    let current=true;
+    void api.reportDay(date).then(result=>{
+      if(current&&result.ok)setDay(previous=>previous?.date===date?
+        {...previous,value:{...previous.value,courseHours:result.value.courseHours}}:previous);
+    }).catch(()=>undefined);
+    return()=>{current=false;};
+  },[api,date,visible]);
   useEffect(()=>{
     if(!visible||!personalEnabled)return;
     let active=true;
@@ -315,6 +327,13 @@ export function DailyReportPanel({api,students,visible,personalEnabled=false}:{a
         {editor&&<fieldset className="report-editor" disabled={locked} aria-label="结构化编辑">
           <ReportFields date={date} value={editor.draft} settings={value.settings} facts={facts} onChange={update}
             personalShift={shift} onSaveCombination={storeCombination}/>
+          {course&&<section className="report-section" aria-label="课包课消参考">
+            <p>{courseLine}</p><div className="report-actions">
+              <button type="button" className="secondary" onClick={()=>void copy(courseLine)}>复制课包数据</button>
+              {editor.origin!=="pasted"&&<button type="button" className="secondary" disabled={body.includes(courseLine)}
+                onClick={()=>{setEditor({...editor,manualBody:body+"\n"+courseLine});setDirty(true);}}>作为课包补充说明加入全文</button>}
+            </div>
+          </section>}
           <ReportReferences key={date} api={api} date={date} students={students} settings={value.settings} facts={facts}
             factsError={factsError} loading={loadingFacts} onLoad={()=>void loadFacts()} slots={editor.draft.slots} onInsert={insert}
             onUseCombination={useCombination} onManageStudent={id=>{setLibraryStudent(id);setTab("settings");}}/>

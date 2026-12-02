@@ -103,9 +103,11 @@ export function verifyGroupStructure(db: DatabaseSync, students: ReadonlySet<str
       HAVING count(*)<>max(revision) LIMIT 1`).get();
   if (broken) fail();
   const precise=db.prepare("SELECT student_id FROM operation_changes WHERE entity_kind='attendance' AND entity_id=? AND revision=?");
+  const clock=Number(db.prepare("PRAGMA user_version").get()?.user_version)>=5
+    ? db.prepare("SELECT student_id,visit_on FROM attendance_clock_events WHERE id=? AND revision=?") : null;
   const grouped=db.prepare(`SELECT v.student_id,v.visit_on FROM attendance_group_visit_versions h
     JOIN attendance_group_visits v ON h.visit_id=v.id WHERE h.visit_id=? AND h.revision=?`);
-  for (const row of db.prepare("SELECT student_id,scope_on,refs_json,decision_json FROM attendance_reconciliation_versions").iterate()) {
+  for (const row of db.prepare("SELECT student_id,scope_on,phase,refs_json,decision_json FROM attendance_reconciliation_versions").iterate()) {
     if (!students.has(String(row.student_id)) || !groupDate(row.scope_on)) fail();
     const pairs=JSON.parse(String(row.decision_json)).pairs;
     if(!Array.isArray(pairs)||pairs.length===0) fail();
@@ -114,7 +116,9 @@ export function verifyGroupStructure(db: DatabaseSync, students: ReadonlySet<str
       if(!p||typeof p.preciseId!=="string"||typeof p.visitId!=="string"||
           !Number.isSafeInteger(p.preciseRevision)||!Number.isSafeInteger(p.visitRevision)||
           (p.choice!=="same"&&p.choice!=="different"))fail();
-      const key=p.preciseId+"/"+p.visitId, left=precise.get(p.preciseId,p.preciseRevision), right=grouped.get(p.visitId,p.visitRevision);
+      const key=p.preciseId+"/"+p.visitId, timed=row.phase==="actual"?clock?.get(p.preciseId,p.preciseRevision):undefined;
+      if(timed&&timed.visit_on!==row.scope_on)fail();
+      const left=timed??precise.get(p.preciseId,p.preciseRevision), right=grouped.get(p.visitId,p.visitRevision);
       if(keys.has(key)||left?.student_id!==row.student_id||right?.student_id!==row.student_id||right?.visit_on!==row.scope_on)fail();
       keys.add(key);refs.push([p.preciseId,p.visitId]);
     }

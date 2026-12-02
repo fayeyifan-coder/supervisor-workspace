@@ -5,6 +5,8 @@ import { fixedGroups, groupDate, validGroupSlot, type FixedGroup } from "./atten
 import { mondayOf, shanghaiMinute, shanghaiParts, shiftDate, weekday } from "./schedule-calendar";
 import { WorkspaceFault } from "./workspace-fault";
 import type { GroupReceiptStatus } from "./group-attendance-journal";
+import { clockAvailable, readClockVisits } from "./attendance-clock";
+import type { AttendanceKind } from "./course-hours-model";
 
 export type GroupSlot = "day" | "am" | "pm";
 export type GroupStatus = "pending" | "attended" | "leave" | "absent";
@@ -20,7 +22,8 @@ export interface GroupConflict {
   startAt:number; endAt:number|null; studySeconds:number|null; choice?:"same"|"different";
 }
 export interface GroupFacts {
-  visits:{id:string;studentId:string;date:string;slot:GroupSlot;source:"precise"|"group";checkIn:number|null;checkOut:number|null;studySeconds:number|null;revision:number}[];
+  visits:{id:string;studentId:string;date:string;slot:GroupSlot;source:"precise"|"group";checkIn:number|null;checkOut:number|null;studySeconds:number|null;revision:number;
+    attendanceKind?:AttendanceKind; relatedGroups?:string[]}[];
   conflicts:GroupConflict[];
   students:number;days:number;count:number;known:number;missing:number;studySeconds:number|null;leave:number;absent:number;
 }
@@ -71,12 +74,17 @@ const columns="id,student_id AS studentId,visit_on AS date,slot,origin,plan_stat
 export function listGroupVisits(db:DatabaseSync,from:string,to:string):GroupVisit[]{
   return db.prepare("SELECT "+columns+" FROM attendance_group_visits WHERE visit_on BETWEEN ? AND ? ORDER BY visit_on,slot,student_id").all(from,to) as unknown as GroupVisit[];
 }
-type Exact={id:string;studentId:string;revision:number;startAt:number;endAt:number;checkIn:number|null;checkOut:number|null;status:string};
+type Exact={id:string;studentId:string;revision:number;startAt:number;endAt:number;checkIn:number|null;checkOut:number|null;status:string;clock?:true};
 function exactPlans(db:DatabaseSync,from:string,to:string,phase:"plan"|"actual"):Exact[]{
   const stamp=phase==="actual"?"check_in_at":"start_at";
-  return db.prepare(`SELECT id,student_id AS studentId,revision,start_at AS startAt,end_at AS endAt,check_in_at AS checkIn,check_out_at AS checkOut,status
+  const visits=db.prepare(`SELECT id,student_id AS studentId,revision,start_at AS startAt,end_at AS endAt,check_in_at AS checkIn,check_out_at AS checkOut,status
     FROM attendance_plans WHERE ${stamp}>=? AND ${stamp}<? AND status NOT IN ('cancelled','absent')`)
     .all(shanghaiMinute(from,"00:00"),shanghaiMinute(shiftDate(to,1),"00:00")) as unknown as Exact[];
+  if(phase==="actual")for(const item of readClockVisits(db,from,to))if(!item.cancelled)visits.push({
+    id:item.id,studentId:item.studentId,revision:item.revision,startAt:item.inAt,endAt:item.outAt??item.inAt,
+    checkIn:item.inAt,checkOut:item.outAt,status:"attended",clock:true,
+  });
+  return visits;
 }
 type Decision={preciseId:string;visitId:string;preciseRevision:number;visitRevision:number;choice:"same"|"different"};
 function relevantSlot(timestamp:number,end:number|null,on:string,slot:GroupSlot){
@@ -107,26 +115,45 @@ function matchConflicts(db:DatabaseSync,groups:GroupVisit[],exact:Exact[],phase:
   return result;
 }
 export function confirmedGroupFacts(db:DatabaseSync,from:string,to:string,studentId?:string):GroupFacts{
+  const supportsClock=clockAvailable(db);
   const g=listGroupVisits(db,from,to).filter(v=>!studentId||v.studentId===studentId);
   const e=exactPlans(db,from,to,"actual").filter(v=>!studentId||v.studentId===studentId);
   const conflicts=matchConflicts(db,g,e,"actual",from,to);
   const pending=new Set(conflicts.filter(row=>!row.choice).flatMap(row=>[row.preciseId,row.visitId]));
-  const pairs=conflicts.filter(row=>row.choice==="same");
-  for(const pair of pairs)if(pending.has(pair.preciseId)||pending.has(pair.visitId)){
-    pending.add(pair.preciseId);pending.add(pair.visitId);
+  for(const clock of e.filter(item=>item.clock)){
+    for(const precise of e.filter(item=>!item.clock&&item.studentId===clock.studentId)){
+      if(clock.checkIn!<(precise.checkOut??Infinity)&&precise.checkIn!<(clock.checkOut??Infinity)){
+        pending.add(clock.id);pending.add(precise.id);
+      }
+    }
   }
-  const byPrecise=new Map(pairs.map(p=>[p.preciseId,p.visitId]));
+  const pairs=conflicts.filter(row=>row.choice==="same");
+  let size=-1;
+  while(size!==pending.size){
+    size=pending.size;
+    for(const pair of pairs)if(pending.has(pair.preciseId)||pending.has(pair.visitId)){
+      pending.add(pair.preciseId);pending.add(pair.visitId);
+    }
+  }
+  const byPrecise=new Map<string,string[]>();
+  for(const pair of pairs)byPrecise.set(pair.preciseId,[...(byPrecise.get(pair.preciseId)??[]),pair.visitId]);
   const pairedGroup=new Set(pairs.map(p=>p.visitId));
+  const usedStudy=new Set<string>();
   const visits:GroupFacts["visits"]=e.filter(p=>!pending.has(p.id)).map(p=>{
-    const group=g.find(v=>v.id===byPrecise.get(p.id));
+    const linked=byPrecise.get(p.id)??[];
+    const groups=g.filter(v=>linked.includes(v.id));
+    const group=groups[0];
+    const study=groups.filter(v=>v.studySeconds!==null&&!usedStudy.has(v.id));
+    study.forEach(v=>usedStudy.add(v.id));
     const on=shanghaiParts(p.checkIn!).date;
     return {id:p.id,studentId:p.studentId,date:on,slot:group?.slot??"day",source:group?"group":"precise",checkIn:p.checkIn,checkOut:p.checkOut,
-      studySeconds:group?.studySeconds??null,revision:p.revision};
+      studySeconds:study.length?study.reduce((sum,v)=>sum+v.studySeconds!,0):null,revision:p.revision,
+      ...(supportsClock?{attendanceKind:p.clock?"clock" as const:"precise" as const,relatedGroups:linked}:{})};
   });
   for(const v of g){
     if(v.status==="attended"&&!pending.has(v.id)&&!pairedGroup.has(v.id)){
       visits.push({id:v.id,studentId:v.studentId,date:v.date,slot:v.slot,source:"group",checkIn:v.checkInAt,checkOut:v.checkOutAt,
-        studySeconds:v.studySeconds,revision:v.revision});
+        studySeconds:v.studySeconds,revision:v.revision,...(supportsClock?{attendanceKind:"group" as const}:{})});
     }
   }
   const known=visits.filter(v=>v.studySeconds!==null);
@@ -350,6 +377,7 @@ export class GroupAttendance {
     const pairs:Decision[]=prior?JSON.parse(String(prior.decision_json)).pairs:[];
     const next=pairs.filter(s=>s.preciseId!==preciseId||s.visitId!==visitId);
     if(choice==="same"&&next.some(s=>s.choice==="same"&&(s.preciseId===preciseId||s.visitId===visitId)
+      && (phase==="plan"||!p.clock&&!exact.some(x=>x.id===s.preciseId&&x.clock))
       && exact.some(x=>x.id===s.preciseId&&x.revision===s.preciseRevision)
       && group.some(x=>x.id===s.visitId&&x.revision===s.visitRevision))) conflict("已有同一次到课的有效核对，请先修正前一项。");
     next.push({preciseId,visitId,preciseRevision:p.revision,visitRevision:g.revision,choice});

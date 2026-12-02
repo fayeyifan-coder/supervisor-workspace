@@ -1,0 +1,200 @@
+const assert=require("node:assert/strict");
+const {test}=require("node:test");
+const {randomUUID}=require("node:crypto");
+const {DatabaseSync}=require("node:sqlite");
+const {join}=require("node:path");
+const {exportFixture}=require("./export-fixture.cjs");
+const {shanghaiMinute,mondayOf}=require("../build/schedule-calendar.js");
+const {confirmedCourseHours,readFeeDay,readFeeView,summarizeCourseHours,verifyFeeRecords}=require("../build/course-hours.js");
+const {readFeeWorkbook,selectedFeeImports,courseHoursText,courseHoursWorkbook}=require("../build/fee-workbook.js");
+const {prepareProtectionRestore,validateProtection,ProtectionFiles}=require("../build/offline-protection.js");
+const {businessExportDocument}=require("../build/business-export.js");
+const Excel=require("../build/exceljs.runtime.js");
+
+const day="2027-02-05",cutoff="2027-02-04",now=shanghaiMinute(day,"19:30");
+const hour=3600000;
+function student(f,alias,grade="六年级"){
+ return f.m1.createStudent({id:randomUUID(),alias,grade,subjects:"数学",goal:"",notes:""});
+}
+function sandbox(t){
+ t.mock.method(Date,"now",()=>now);
+ const f=exportFixture(t,0,21);
+ const a=student(f,"合成甲"),b=student(f,"合成乙","七年级");
+ const db=f.m1.protectionConnection(),ops=f.operations.protectionConnection();
+ const save=(change,source=null)=>f.m1.saveFeeChanges(ops,[{change,source}])[0];
+ const fee=(who=a,type="package",opening)=>save({kind:"term",requestId:randomUUID(),studentId:who.id,
+  expectedRevision:readFeeView(db,who.id).terms.length,type,effectiveOn:cutoff,expiresOn:null,note:"合成版本",...(opening?{opening}:{})});
+ const clock=(who=a,fields={})=>f.operations.saveAttendanceClock({kind:"correction",requestId:randomUUID(),id:randomUUID(),
+  studentId:who.id,date:day,expectedRevision:0,inAt:shanghaiMinute(day,"09:00")+1050,outAt:shanghaiMinute(day,"11:00")+2150,
+  reason:"合成补录",...fields});
+ const record=(v,fields={})=>save({kind:"charge",requestId:randomUUID(),studentId:v.studentId,date:v.date,basis:{id:v.id,kind:"clock",revision:v.revision},
+  quantityMs:v.outAt-v.inAt,nonBillableMs:0,reason:"",...fields});
+ return {f,a,b,db,ops,save,fee,clock,record};
+}
+
+test("precise arrivals, missing departure, repeat visits and exact quantities do not auto-debit",t=>{
+ const {f,a,db,ops,fee,clock,record}=sandbox(t);
+ fee(a,"package",{date:cutoff,quantityMs:10*hour});
+ const started=clock(a,{outAt:null});
+ assert.equal(readFeeDay(db,ops,day,[a.id]).visits[0].status,"missingTime");
+ assert.equal(readFeeView(db,a.id).remainingMs,10*hour);
+ assert.throws(()=>clock(a,{inAt:shanghaiMinute(day,"10:00"),outAt:shanghaiMinute(day,"12:00")}),{code:"conflict"});
+ const first=clock(a,{id:started.id,expectedRevision:1});
+ const second=clock(a,{inAt:shanghaiMinute(day,"14:00"),outAt:shanghaiMinute(day,"15:00")});
+ assert.equal(readFeeDay(db,ops,day,[a.id]).visits.length,2);
+ assert.equal(readFeeView(db,a.id).remainingMs,10*hour);
+ const requestId=randomUUID();
+ const counted=record(first,{requestId});
+ assert.equal(counted.remainingMs,8*hour-1100);
+ assert.deepEqual(record(first,{requestId}),counted);
+ assert.throws(()=>record(first),{code:"conflict"});
+ assert.throws(()=>record(second,{quantityMs:35*60000,nonBillableMs:10*60000}),{code:"invalid"});
+ record(second,{quantityMs:35*60000,nonBillableMs:10*60000,reason:"合成人工确认"});
+ assert.equal(confirmedCourseHours(db,day).dayMs,2*hour+1100+35*60000);
+ assert(verifyFeeRecords(db,ops)===undefined);
+ assert.equal(f.operations.groupedAttendance().stats(day,day,a.id).count,2);
+});
+
+test("time correction retains original receipt, requires reversal and protects historical balance cutoff",t=>{
+ const {a,b,db,ops,fee,clock,record,save}=sandbox(t);
+ fee(a,"package",{date:cutoff,quantityMs:8*hour});
+ fee(b,"annual");
+ const first=clock();
+ const initial=record(first);
+ const charge=initial.entries.find(x=>x.kind==="charge");
+ const changed=clock(a,{id:first.id,expectedRevision:1,outAt:shanghaiMinute(day,"10:45")});
+ const dateView=readFeeDay(db,ops,day,[a.id,b.id]);
+ assert.equal(dateView.visits[0].status,"review");
+ assert.equal(dateView.reviews[0].id,charge.id);
+ assert.equal(readFeeView(db,a.id).remainingMs,initial.remainingMs);
+ assert.throws(()=>record(changed),{code:"conflict"});
+ const reverse={kind:"reverse",requestId:randomUUID(),studentId:a.id,entryId:charge.id,reason:"合成时间更正"};
+ const restored=save(reverse);
+ assert.equal(restored.remainingMs,8*hour);
+ assert.deepEqual(save(reverse),restored);
+ assert.throws(()=>save({...reverse,requestId:randomUUID()}),{code:"conflict"});
+ record(changed);
+ const extra=save({kind:"credit",requestId:randomUUID(),studentId:a.id,date:day,quantityMs:2*hour,reason:"合成续包"});
+ assert.equal(extra.remainingMs,10*hour-(changed.outAt-changed.inAt));
+ const adjusted=save({kind:"adjustment",requestId:randomUUID(),studentId:a.id,date:day,quantityMs:-hour,reason:"合成调整"});
+ assert.equal(adjusted.remainingMs,extra.remainingMs-hour);
+ assert.throws(()=>save({kind:"credit",requestId:randomUUID(),studentId:a.id,date:cutoff,quantityMs:hour,reason:"合成旧日期"}),{code:"invalid"});
+ fee(a,"package",{date:day,quantityMs:12*hour});
+ assert.equal(readFeeView(db,a.id).remainingMs,12*hour);
+ assert.equal(confirmedCourseHours(db,day).dayCount,1);
+ assert.throws(()=>record(clock(b)),{code:"invalid"});
+ verifyFeeRecords(db,ops);
+});
+
+test("split group versus exact timing stays unresolved until paired, and a booked group cannot be charged twice",t=>{
+ const {f,a,db,ops,fee,clock,record,save}=sandbox(t);
+ fee(a,"package",{date:cutoff,quantityMs:8*hour});
+ const group=f.operations.groupedAttendance();
+ const apply=(change)=>group.apply({requestId:randomUUID(),...change});
+ apply({kind:"enable",week:mondayOf(day)});
+ const shared=apply({kind:"visit",studentId:a.id,date:day,slot:"day",expectedRevision:0,add:true}).visit;
+ const arrival=apply({kind:"visit",studentId:a.id,date:day,slot:"day",expectedRevision:shared.revision,status:"attended",
+  checkInAt:shanghaiMinute(day,"09:00"),checkOutAt:shanghaiMinute(day,"11:00"),studySeconds:3600}).visit;
+ save({kind:"charge",requestId:randomUUID(),studentId:a.id,date:day,basis:{id:arrival.id,kind:"group",revision:arrival.revision},
+  quantityMs:2*hour,nonBillableMs:0,reason:""});
+ const physical=clock();
+ assert(readFeeDay(db,ops,day,[a.id]).visits.every(v=>v.status==="conflict"));
+ apply({kind:"reconcile",studentId:a.id,date:day,phase:"actual",preciseId:physical.id,visitId:arrival.id,
+  expectedPreciseRevision:physical.revision,expectedVisitRevision:arrival.revision,choice:"same"});
+ const matched=readFeeDay(db,ops,day,[a.id]);
+ assert.equal(matched.visits.length,1);
+ assert.equal(matched.visits[0].studySeconds,3600);
+ assert.equal(matched.visits[0].status,"review");
+ assert.throws(()=>record(physical),{code:"conflict"});
+ verifyFeeRecords(db,ops);
+});
+
+test("one continuous weekend visit can reconcile both half-day entries without duplicate elapsed time",t=>{
+ const sunday="2027-02-07",lastDay="2027-02-06";
+ t.mock.method(Date,"now",()=>shanghaiMinute(sunday,"19:00"));
+ const f=exportFixture(t,0,21),a=student(f,"合成周末生");
+ const m1=f.m1.protectionConnection(),ops=f.operations.protectionConnection();
+ f.m1.saveFeeChanges(ops,[{source:null,change:{kind:"term",requestId:randomUUID(),studentId:a.id,expectedRevision:0,type:"package",
+  effectiveOn:lastDay,expiresOn:null,note:"",opening:{date:lastDay,quantityMs:8*hour}}}]);
+ const group=f.operations.groupedAttendance();
+ const apply=change=>group.apply({...change,requestId:randomUUID()});
+ apply({kind:"enable",week:mondayOf(sunday)});
+ const timed=f.operations.saveAttendanceClock({kind:"correction",requestId:randomUUID(),id:randomUUID(),studentId:a.id,
+  date:sunday,expectedRevision:0,inAt:shanghaiMinute(sunday,"11:00"),outAt:shanghaiMinute(sunday,"14:00"),reason:"合成连续在校"});
+ const halves=["am","pm"].map(slot=>{
+   const added=apply({kind:"visit",studentId:a.id,date:sunday,slot,expectedRevision:0,add:true}).visit;
+   return apply({kind:"visit",studentId:a.id,date:sunday,slot,expectedRevision:added.revision,status:"attended",studySeconds:3600}).visit;
+ });
+ for(const visit of halves)apply({kind:"reconcile",studentId:a.id,date:sunday,phase:"actual",preciseId:timed.id,visitId:visit.id,
+  expectedPreciseRevision:timed.revision,expectedVisitRevision:visit.revision,choice:"same"});
+ const view=readFeeDay(m1,ops,sunday,[a.id]);
+ assert.equal(view.visits.length,1);
+ assert.equal(view.visits[0].onsiteMs,3*hour);
+ assert.equal(view.visits[0].studySeconds,7200);
+ assert.equal(view.visits[0].status,"pending");
+ assert.equal(validateProtection(f.capture()).summary.m1Version,21);
+});
+
+test("local XLSX preview needs explicit identity, balance field and cutoff, and produces grade-ordered statistics",async t=>{
+ const {f,a,b,db,ops,save,record,clock}=sandbox(t);
+ const book=new Excel.Workbook();
+ const term=book.addWorksheet("有机器");
+ term.addRow(["姓名","年级","联系方式","缴费日期","缴费类型","缴费金额","剩余时长"]);
+ term.addRow([b.alias,b.grade,"合成占位","", "半年卡",100,"2027-07-10"]);
+ const pack=book.addWorksheet("课包");
+ pack.addRow([null,null,null,"11月",null,null,null,null,"12月"]);
+ pack.addRow(["姓名","年级","剩余课时（小时）","第一周","第二周","第三周","第四周","剩余",null,"第一周"]);
+ pack.addRow([a.alias,a.grade,20,2,1,0,1,16,null,0,0,0,0,0,13]);
+ const preview=await readFeeWorkbook(Buffer.from(await book.xlsx.writeBuffer()),[b,a]);
+ assert.equal(preview.rows.length,2);
+ assert.equal(preview.rows[0].suggestedType,"halfYear");
+ assert.equal(preview.rows[0].expiresOn,"2027-07-10");
+ assert.deepEqual(preview.rows[1].possibleStudents,[a.id]);
+ assert.deepEqual(preview.rows[1].balances.map(x=>x.quantityMs),[20,16,13].map(v=>v*hour));
+ const input={key:preview.rows[1].key,studentId:a.id,requestId:randomUUID(),expectedRevision:0,type:"package",expiresOn:null,
+  effectiveOn:cutoff,note:"合成匹配"};
+ assert.throws(()=>selectedFeeImports(preview,[input]),{code:"invalid"});
+ const [choice]=selectedFeeImports(preview,[{...input,opening:{column:"H",date:cutoff}}]);
+ assert.equal(save(choice.change,choice.source).remainingMs,16*hour);
+ assert.equal(readFeeView(db,b.id).terms.length,0);
+ assert.throws(()=>save({...choice.change,expectedRevision:1,requestId:randomUUID()},choice.source),{code:"conflict"});
+ record(clock());
+ const summary=summarizeCourseHours(db,ops,f.m1.students(),{periods:[{label:"机构指定周",from:cutoff,to:day}]});
+ assert.equal(summary.rows.length,1);
+ assert(summary.totals[0].onsiteMs>2*hour);
+ assert.equal(summary.rows[0].values[0].confirmedMs,summary.totals[0].onsiteMs);
+ assert.match(courseHoursText(summary),/机构指定周.*确认课消小时/);
+ const exported=new Excel.Workbook(); await exported.xlsx.load(await courseHoursWorkbook(summary));
+ assert.equal(exported.worksheets[0].getCell("A2").value,a.alias);
+});
+
+test("v20 independent restore retains all 52 tables and v21 protects all new rows in SWBACK2 and export",async t=>{
+ const old=exportFixture(t,1,20);
+ const before=old.capture(),migrated=prepareProtectionRestore(before,2,21);
+ const images=buffer=>validateProtection(buffer).images;
+ function tables(buffer){
+  return images(buffer).flatMap((image,index)=>{
+   const db=new DatabaseSync(":memory:");db.deserialize(Buffer.from(image));
+   try{return db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(row=>{
+    const query=db.prepare("SELECT * FROM "+row.name+" ORDER BY rowid");query.setReadBigInts(true);
+    return [index+"/"+row.name,{sql:row.sql,rows:query.all()}];});
+   }finally{db.close();}
+  });
+ }
+ const original=new Map(tables(before)),next=new Map(tables(migrated));
+ assert.equal(original.size,52);
+ assert.equal(next.size,55);
+ for(const [key,row] of original)assert.deepEqual(next.get(key),row,key);
+ for(const [key,row] of next)if(!original.has(key))assert.deepEqual(row.rows,[]);
+ assert.throws(()=>prepareProtectionRestore(migrated,2,20),/不能降级恢复/);
+ const {f,a,b,fee,record,clock}=sandbox(t);
+ fee(a,"package",{date:cutoff,quantityMs:15*hour});fee(b,"monthly");
+ record(clock());
+ const bytes=f.capture(),io=new ProtectionFiles(join(__dirname,"../build/recovery-io.exe"));
+ const restored=await io.restore(f.dir,bytes,true);
+ assert.deepEqual((await io.inspect(f.dir,restored.profileName,2,21,"activation")).bytes,bytes);
+ const data=businessExportDocument(bytes,false);
+ assert.equal(data.tables.length,55);
+ assert.deepEqual(data.tables.filter(row=>["student_fee_terms","course_hour_entries","attendance_clock_events"].includes(row.table))
+  .map(row=>row.exportedRows),[2,2,1]);
+});

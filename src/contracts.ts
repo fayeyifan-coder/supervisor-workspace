@@ -1,3 +1,5 @@
+import type { ClockChange, ClockVisit, CoursePeriod, FeeChange, FeeDay, FeeImportChoice, FeeImportPreview, FeeView, HourSummary } from "./course-hours-model";
+
 export const channels = {
   students: "mvp:students",
   pickStudyPlans: "plan:pick", saveStudyPlan: "plan:save", studyPlans: "plan:list",
@@ -21,6 +23,8 @@ export const channels = {
   reportStudentReferences:"report:student-references", reportSave:"report:save", reportCopy:"report:copy",
   reportReferenceList:"report:reference-list",reportReferenceRead:"report:reference-read",
   personalDay:"personal-work:day",personalChange:"personal-work:change",
+  feeView:"course-hours:fee-view",feeDay:"course-hours:day",feeSave:"course-hours:fee-save",attendanceClock:"course-hours:clock",
+  feeWorkbook:"course-hours:workbook",feeImport:"course-hours:import",courseHours:"course-hours:summary",courseHoursOutput:"course-hours:output",
   prepareOffice: "b6:prepare-office", generateOffice: "b6:generate-office", openOffice: "b6:open-office",
   studentRecordVersion: "mvp:student-record-version",
   studentRecords: "mvp:student-records",
@@ -301,6 +305,14 @@ export interface WorkspaceApi {
   reportReferenceRead(id:string):Promise<Result<import("./daily-report-model").ReportReference>>;
   personalDay(date:string):Promise<Result<import("./personal-work-model").PersonalDay>>;
   personalChange(input:import("./personal-work-model").PersonalChange):Promise<Result<null>>;
+  feeView(studentId:string):Promise<Result<FeeView>>;
+  feeDay(date:string):Promise<Result<FeeDay>>;
+  feeSave(input:FeeChange):Promise<Result<FeeView>>;
+  attendanceClock(input:ClockChange):Promise<Result<ClockVisit>>;
+  feeWorkbook():Promise<Result<FeeImportPreview|null>>;
+  feeImport(token:string,choices:FeeImportChoice[]):Promise<Result<number>>;
+  courseHours(input:{periods:CoursePeriod[];studentId?:string}):Promise<Result<HourSummary>>;
+  courseHoursOutput(input:{periods:CoursePeriod[];studentId?:string},mode:"copy"|"xlsx"):Promise<Result<string|null>>;
   reportSave(input:import("./daily-report-model").ReportSave):Promise<Result<import("./daily-report-model").ReportSettings|import("./daily-report-model").ReportRevision|import("./daily-report-model").ReportReference>>;
   reportCopy(text:string):Promise<Result<null>>;
   openOffice(token:string, id:string):Promise<Result<null>>;

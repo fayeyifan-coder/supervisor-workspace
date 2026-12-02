@@ -1,6 +1,6 @@
 {
   "name": "supervisor-workspace-mvp",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "description": "Offline Windows workspace for student learning records",
   "author": "Supervisor Workspace",

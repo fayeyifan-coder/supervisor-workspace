@@ -1,0 +1,98 @@
+.course-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.course-head, .course-actions, .course-current {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.course-head {
+  justify-content: space-between;
+}
+.course-head h2, .course-section p, .course-history {
+  margin: 0;
+}
+.course-head h2 {
+  font-size: 1.05rem;
+}
+.course-current {
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.course-section label {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.course-section .course-check {
+  display: flex;
+  align-items: center;
+}
+.course-section input, .course-section select {
+  max-width: 100%;
+  min-width: 0;
+}
+.course-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 12px;
+  min-width: 0;
+}
+.course-form legend {
+  font-weight: 600;
+}
+.course-wide {
+  grid-column: 1 / -1;
+}
+.course-table {
+  overflow: auto;
+  max-width: 100%;
+}
+.course-table table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.course-table :is(th, td) {
+  border-bottom: 1px solid #e1e6e5;
+  padding: 8px 10px;
+  vertical-align: top;
+  text-align: left;
+}
+.course-table .course-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.course-table small {
+  display: block;
+  color: #536160;
+  font-size: 0.79em;
+  margin-top: 3px;
+  font-weight: 400;
+}
+.course-table .course-actions, .course-visit {
+  margin-bottom: 5px;
+}
+.course-visit + .course-visit {
+  border-top: 1px solid #e1e6e5;
+  padding-top: 6px;
+}
+.course-import td label + label {
+  margin-top: 5px;
+}
+.course-periods {
+  display: grid;
+  gap: 8px;
+}
+.course-periods .course-actions {
+  align-items: flex-end;
+}
+.course-history {
+  padding-inline-start: 24px;
+  margin-block: 8px;
+}

@@ -286,6 +286,7 @@ internal static class RecoveryIo {
 
     static string Marker(int index, string m1Version) {
         if (index == 0) return "mvp-v" + m1Version + "\n";
+        if (index == 4 && Int32.Parse(m1Version) >= 21) return "operations-v5\n";
         if (index == 4 && Int32.Parse(m1Version) >= 17) return "operations-v4\n";
         if (index == 4 && Int32.Parse(m1Version) >= 10) return "operations-v3\n";
         return index == 4 && m1Version == "9" ? "operations-v2\n" : MarkerContents[index];
@@ -409,7 +410,7 @@ internal static class RecoveryIo {
                 Check(version == "1" || version == "2", "Invalid recovery format.");
                 int parsedM1Version;
                 Check(Int32.TryParse(m1Version, out parsedM1Version) && m1Version == parsedM1Version.ToString() &&
-                    (parsedM1Version == 1 || (version == "2" && parsedM1Version >= 2 && parsedM1Version <= 20)), "Invalid student database version.");
+                    (parsedM1Version == 1 || (version == "2" && parsedM1Version >= 2 && parsedM1Version <= 21)), "Invalid student database version.");
                 int count = version == "2" ? RestoreFiles.Length : RestoreFiles.Length - 1;
                 if (args[0] == "inspect" || args[0] == "inspect-active") Inspect(args[1], args[2], count, m1Version, args[0] == "inspect-active");
                 else Restore(args[1], args[2], args[0] == "activate", count, m1Version);

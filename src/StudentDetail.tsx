@@ -5,7 +5,7 @@ import { lifecycleLabels } from "./student-lifecycle";
 import type { OverviewSection } from "./StudentOverview";
 import "./student-detail.css";
 
-type Section = "overview" | "lifecycle" | "growth" | "history" | "sources" | "edit" | "parent" | "study-plan" | "learning-tracking" | "weekly-review" | StudentRecordKind;
+type Section = "overview" | "lifecycle" | "growth" | "history" | "sources" | "edit" | "parent" | "study-plan" | "learning-tracking" | "weekly-review" | "fees" | StudentRecordKind;
 const intakeStatus = { done: "已导入", pending: "待确认保存结果", review: "待核对" } as const;
 const intakeTime = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "medium",
@@ -60,9 +60,9 @@ function ImportSources({ api, student }: { api: WorkspaceApi; student: Student }
   </section>;
 }
 
-export function StudentDetail({ student, api, intakeOpen, actions, growth, history, edit, parentFollowUp, lifecycle, overview, overviewVisible, recordPanels, studyPlan, focusPlan, learningTracking, weeklyReview, focusLearning }:  {
+export function StudentDetail({ student, api, intakeOpen, actions, growth, history, edit, parentFollowUp, lifecycle, overview, overviewVisible, recordPanels, studyPlan, focusPlan, learningTracking, weeklyReview, focusLearning, fees }:  {
   student: Student; api: WorkspaceApi; intakeOpen: boolean;
-  actions: ReactNode; growth: ReactNode; history: ReactNode; edit?: ReactNode; parentFollowUp?: ReactNode; lifecycle?: ReactNode;
+  actions: ReactNode; growth: ReactNode; history: ReactNode; edit?: ReactNode; parentFollowUp?: ReactNode; lifecycle?: ReactNode; fees?: ReactNode;
   overview?: (open: (section: OverviewSection, recordId?: string) => void) => ReactNode; overviewVisible?: boolean;
   studyPlan?: ReactNode; focusPlan?: number; learningTracking?: ReactNode; weeklyReview?: ReactNode; focusLearning?:{section:Section;recordId?:string;sequence:number};
   recordPanels: { id: StudentRecordKind; label: string; content: ReactNode }[];
@@ -78,6 +78,7 @@ export function StudentDetail({ student, api, intakeOpen, actions, growth, histo
     { id: "improvement", label: "提分方案", enabled: recordPanels.some(panel => panel.id === "improvement") },
     { id: "lifecycle", label: "跟进状态", enabled: Boolean(lifecycle) },
     { id: "enrollment", label: "报名与到期", enabled: recordPanels.some(panel => panel.id === "enrollment") },
+    { id: "fees", label: "收费与课时", enabled: Boolean(fees) },
     { id: "edit", label: "基础档案编辑", enabled: Boolean(edit) },
     { id: "history", label: "学习历史", enabled: true },
     { id: "sources", label: "导入来源", enabled: true },
@@ -145,6 +146,7 @@ export function StudentDetail({ student, api, intakeOpen, actions, growth, histo
       {!intakeOpen && <ImportSources key={student.id} api={api} student={student} />}
     </div>
     {lifecycle && <div id="student-section-lifecycle" hidden={selected !== "lifecycle"}>{!intakeOpen && lifecycle}</div>}
+    {fees&&<div id="student-section-fees" hidden={selected!=="fees"}>{!intakeOpen&&fees}</div>}
     {edit && <div id="student-section-edit" hidden={selected !== "edit"}>{!intakeOpen && edit}</div>}
     {parentFollowUp && <div id="student-section-parent" hidden={selected !== "parent"}>{!intakeOpen && parentFollowUp}</div>}
     {recordPanels.map(panel => <div key={panel.id} id={"student-section-" + panel.id} hidden={selected !== panel.id}>

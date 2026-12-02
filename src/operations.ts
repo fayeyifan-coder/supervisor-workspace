@@ -11,6 +11,7 @@ import { isExpectedVisit, minute, openingHours, shanghaiMinute, shanghaiParts, s
 import { confirmedPlanSourceAtOutcome } from "./study-plan-links";
 import type { PlanTaskLink } from "./study-plan-model";
 import { GroupAttendance } from "./group-attendance";
+import { clockChange } from "./attendance-clock";
 
 export { operationsProtection, verifyOperationsStudentLinks } from "./operations-schema";
 
@@ -188,6 +189,10 @@ export class OperationsDatabase {
   groupedAttendance(): GroupAttendance {
     if ((this.m1.version ?? 0) < 17) recovery("当前档案尚未启用日期到课。");
     return new GroupAttendance(this.db, () => this.m1.students(), operation => this.transact(operation));
+  }
+  saveAttendanceClock(raw:unknown) {
+    if((this.m1.version??0)<21)recovery("当前档案尚未启用到离校时钟。");
+    return this.transact(()=>clockChange(this.db,raw,new Set(this.m1.students().map(s=>s.id))));
   }
 
   static open(dataDirectory: string, m1: ScheduleStudents, allowInitialize = false): OperationsDatabase {

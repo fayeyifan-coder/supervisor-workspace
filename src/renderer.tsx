@@ -5,6 +5,7 @@ import { GrowthProfilePanel } from "./GrowthProfilePanel";
 import { WorkLogPanel } from "./WorkLogPanel";
 import { AttendanceBoard, AttendanceOverview, useTodayAttendance } from "./AttendanceBoard";
 import { GroupAttendancePanel } from "./GroupAttendancePanel";
+import { StudentFeePanel } from "./CourseHoursPanel";
 import { WeeklySchedulePanel } from "./WeeklySchedulePanel";
 import { DataProtectionPanel } from "./DataProtectionPanel";
 import { BusinessExportPanel } from "./BusinessExportPanel";
@@ -191,6 +192,7 @@ function App() {
   const [planEdit,setPlanEdit]=useState({dirty:false,busy:false});
   const planActivity=useCallback((dirty:boolean,busy:boolean)=>setPlanEdit(old=>old.dirty===dirty&&old.busy===busy?old:{dirty,busy}),[]);
   const [recordActivity, setRecordActivity] = useState<Partial<Record<StudentRecordKind, { dirty: boolean; busy: boolean }>>>({});
+  const [feeActivity,setFeeActivity]=useState({dirty:false,busy:false});
   const onRecordActivity = useCallback((kind: StudentRecordKind, dirty: boolean, busy: boolean) => {
     setRecordActivity(old => old[kind]?.dirty === dirty && old[kind]?.busy === busy ? old : { ...old, [kind]: { dirty, busy } });
   }, []);
@@ -350,7 +352,7 @@ function App() {
   },[activeGrade,activeId]);
   const visibleHistory = history?.studentId === active?.id && history?.refresh === historyRefresh ? history : undefined;
   const locked = busy || pending !== undefined;
-  const editorBusy = queueEdit.busy || reviewEdit.busy || unitEdit.busy || planEdit.busy || lifecycleBusy || growthBusy || studentEditBusy || parentFollowUpBusy || Object.values(recordActivity).some(activity => activity.busy);
+  const editorBusy = queueEdit.busy || reviewEdit.busy || unitEdit.busy || planEdit.busy || lifecycleBusy || growthBusy || studentEditBusy || parentFollowUpBusy || feeActivity.busy || Object.values(recordActivity).some(activity => activity.busy);
   useLayoutEffect(() => {
     window.profileSwitchReady = freeze => {
       if (locked || editorBusy || intakeOpen || intakeBusy || learning || lifecycleDirty || growthDirty || studentEditDirty ||
@@ -368,7 +370,7 @@ function App() {
 
   function canLeaveStudentDrafts(): boolean {
     if (editorBusy) return false;
-    if ((reviewEdit.dirty || unitEdit.dirty || planEdit.dirty || lifecycleDirty || growthDirty || studentEditDirty || parentFollowUpDirty || Object.values(recordActivity).some(activity => activity.dirty)) &&
+    if ((reviewEdit.dirty || unitEdit.dirty || planEdit.dirty || lifecycleDirty || growthDirty || studentEditDirty || parentFollowUpDirty || feeActivity.dirty || Object.values(recordActivity).some(activity => activity.dirty)) &&
         !window.confirm("学生档案有未保存输入，确定离开并放弃吗？")) return false;
     setPlanEdit({dirty:false,busy:false});
     setUnitEdit({dirty:false,busy:false});
@@ -569,7 +571,7 @@ function App() {
         onStudent={(id, trigger) => openLinkedStudent(id, "board", trigger)} onLearning={openLearning} onQuick={studentRecordVersion>=14?openQuick:undefined}/>
     </div>}
     {studentRecordVersion>=17&&students&&<div hidden={page!=="group-attendance"||Boolean(learning)}>
-      <GroupAttendancePanel api={api} students={students} visible={page==="group-attendance"&&!learning} studentFilter={groupStudent}
+      <GroupAttendancePanel api={api} students={students} visible={page==="group-attendance"&&!learning} studentFilter={groupStudent} feeEnabled={studentRecordVersion>=21}
         onPrecision={()=>navigate("board")} onSaved={()=>{attendance.reload();setPlanRefresh(n=>n+1);}}
         onStudent={(id,trigger)=>{openLinkedStudent(id,"group-attendance",trigger);}}/>
     </div>}
@@ -663,6 +665,7 @@ function App() {
                     window.scrollTo(0, 0);
                   }}>查看该学生排课</button>
               </div>}
+              fees={studentRecordVersion>=21&&<StudentFeePanel key={active.id} api={api} studentId={active.id} refresh={planRefresh} onActivity={setFeeActivity}/>}
               lifecycle={studentRecordVersion >= 8 && <StudentLifecyclePanel key={active.id} studentId={active.id} api={api}
                 onSaved={updateLifecycle} onActivity={lifecycleActivity} refreshRecovery={refreshStudentWrites} resolution={writeResolution} />}
               edit={studentEditEnabled && <StudentEditPanel key={active.id} studentId={active.id} api={api}

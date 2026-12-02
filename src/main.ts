@@ -10,6 +10,9 @@ import {readReportFacts,recentReportLearning} from "./daily-report-sources";
 import {reportBodyLimit,validReportDate} from "./daily-report-model";
 import {personalShiftFor,readPersonalDay} from "./personal-work";
 import {punchLabels} from "./personal-work-model";
+import {confirmedCourseHours,readFeeDay,readFeeView,summarizeCourseHours} from "./course-hours";
+import {courseHoursText,courseHoursWorkbook,LocalFeePreviews,readFeeWorkbook} from "./fee-workbook";
+import {readClockHistory} from "./attendance-clock";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { channels, type Failure, type Result, type WorkspaceInfo } from "./contracts";
 import { failure as workspaceFailure, latestM1Version, WorkspaceDatabase, WorkspaceFault, type M1Version } from "./database";
@@ -889,6 +892,72 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   handle(channels.copyOfficeFeedback,(event,value:unknown)=>protect(event,async()=>copyLocalText(value,500,"请输入有效的反馈初稿。")));
   handle(channels.copyTeachingSummary,(event,value:unknown)=>protect(event,async()=>copyLocalText(value,256*1024,"教学摘要为空或过长，请缩小筛选范围。")));
   handle(channels.reportCopy,(event,value:unknown)=>protect(event,async()=>copyLocalText(value,reportBodyLimit,"请先填写日报正文。")));
+  const feePreviews=new LocalFeePreviews();
+  function feeStores(){
+    if(m1Version<21||!database||!operations)throw new WorkspaceFault("invalid","到离校与课包课时需要 v21 档案。");
+    return {store:database,ops:operations};
+  }
+  function feeWriteStores(){
+    const stores=feeStores();
+    groupJournal.requireSettled();
+    if(operationsPending.state().kind!=="empty")throw new WorkspaceFault("recovery","请先核对未决教务操作。");
+    if(stores.store.hasPendingStudentEdits()||intakeStore?.hasUnsettledJobs())throw new WorkspaceFault("recovery","请先处理待确认的档案编辑或导入。");
+    studentWrites.requireSettled(stores.store);
+    return stores;
+  }
+  function hourSummary(raw:unknown){
+    const {store,ops}=feeStores();
+    return summarizeCourseHours(store.protectionConnection(),ops.protectionConnection(),store.students(),raw);
+  }
+  handle(channels.feeView,(event,id:unknown)=>invoke(event,()=>readFeeView(feeStores().store.protectionConnection(),id)));
+  handle(channels.feeDay,(event,date:unknown)=>invoke(event,()=>{
+    const {store,ops}=feeStores();
+    const connection=ops.protectionConnection(),day=readFeeDay(store.protectionConnection(),connection,date,store.students().map(student=>student.id));
+    return {...day,clockHistory:readClockHistory(connection,date as string)};
+  }));
+  handle(channels.attendanceClock,(event,raw:unknown)=>protect(event,async()=>feeWriteStores().ops.saveAttendanceClock(raw)));
+  handle(channels.feeSave,(event,raw:unknown)=>protect(event,async()=>{
+    const {store,ops}=feeWriteStores();
+    return store.saveFeeChanges(ops.protectionConnection(),[{change:raw,source:null}])[0];
+  }));
+  handle(channels.feeWorkbook,event=>protect(event,async()=>{
+    const {store}=feeStores();
+    const selected=await dialog.showOpenDialog(window,{title:"选择本机收费表",properties:["openFile"],filters:[{name:"Excel 工作簿",extensions:["xlsx"]}]});
+    if(selected.canceled)return null;
+    const file=selected.filePaths[0];
+    if(!isTrusted(event,window)||extname(file).toLowerCase()!==".xlsx")throw new WorkspaceFault("invalid","请选择本机 XLSX 收费表。");
+    requireLocalDirectory(dirname(file));
+    plainFile(file,2*1024*1024);
+    return feePreviews.set(await readFeeWorkbook(await readFile(file),store.students()));
+  }));
+  handle(channels.feeImport,(event,token:unknown,choices:unknown)=>protect(event,async()=>{
+    const {store,ops}=feeWriteStores();
+    const selected=feePreviews.select(token,choices);
+    return store.saveFeeChanges(ops.protectionConnection(),selected).length;
+  }));
+  handle(channels.courseHours,(event,raw:unknown)=>invoke(event,()=>hourSummary(raw)));
+  handle(channels.courseHoursOutput,(event,raw:unknown,mode:unknown)=>protect(event,async()=>{
+    const summary=hourSummary(raw);
+    if(mode==="copy")return copyLocalText(courseHoursText(summary),256*1024,"统计内容为空或过长，请缩小筛选范围。");
+    if(mode!=="xlsx")throw new WorkspaceFault("invalid","请选择本机 Excel 输出。");
+    const selected=await dialog.showSaveDialog(window,{title:"保存课包课时统计",filters:[{name:"Excel 工作簿",extensions:["xlsx"]}],
+      defaultPath:join(production?.exports??"D:\\Codex-Development\\Exports","课包课时统计.xlsx")});
+    if(selected.canceled||!selected.filePath)return null;
+    const destination=selected.filePath;
+    if(!isTrusted(event,window)||extname(destination).toLowerCase()!==".xlsx"||
+      production&&isWithin(production.root,destination)&&!isWithin(production.exports,destination))
+      throw new WorkspaceFault("invalid","请选择工作台数据目录外的 XLSX 文件。");
+    const bytes=await courseHoursWorkbook(summary);
+    requireExportDestination(dirname(destination),exportForbiddenRoots());
+    try{
+      const file=await open(destination,"wx");
+      try{await file.writeFile(bytes);await file.sync();}finally{await file.close();}
+    }catch(error){
+      if((error as NodeJS.ErrnoException).code==="EEXIST")throw new WorkspaceFault("conflict","同名统计文件已存在，请另选文件名。");
+      throw error;
+    }
+    return destination;
+  }));
   function reportStore(){
     if(!database||m1Version<18)throw new WorkspaceFault("invalid","每日日报需要 v18 档案。");
     return database;
@@ -901,7 +970,8 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   handle(channels.personalChange,(event,input:unknown)=>protect(event,async()=>personalStore().savePersonalWork(input)));
   handle(channels.reportDay,(event,date:unknown)=>invoke(event,()=>{
     const connection=reportStore().protectionConnection(),result=readReportDay(connection,date);
-    return m1Version>=20?{...result,shift:personalShiftFor(connection,date as string).shift}:result;
+    return m1Version>=20?{...result,shift:personalShiftFor(connection,date as string).shift,
+      ...(m1Version>=21?{courseHours:confirmedCourseHours(connection,date)}:{})}:result;
   }));
   handle(channels.reportList,(event,from:unknown,to:unknown)=>invoke(event,()=>listReportDays(reportStore().protectionConnection(),from,to)));
   handle(channels.reportRecent,(event,date:unknown,type:unknown)=>invoke(event,()=>lastReportOfType(reportStore().protectionConnection(),date,type)));

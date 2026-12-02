@@ -68,10 +68,18 @@ const personalWorkTables=[
   table("mvp","personal_shift_revisions","个人班次修订","scope,revision,effective_on,request_id,request_sha256,config_json,registered_at","history"),
   table("mvp","personal_punch_revisions","个人打卡历史","punch_on,punch_key,revision,request_id,request_sha256,mode,planned_at,actual_at,registered_at","history"),
 ];
+const courseTables=[
+  table("mvp","student_fee_terms","收费类型历史","student_id,revision,request_id,request_sha256,fee_type,effective_on,expires_on,note,import_json,saved_at","history"),
+  table("mvp","course_hour_entries","课包课时流水","request_id,request_sha256,student_id,hour_kind,entry_on,quantity_ms,reason,term_revision,attendance_json,non_billable_ms,reverses,import_json,saved_at","history"),
+  table("operations","attendance_clock_events","实际到离校历史","id,revision,student_id,visit_on,request_id,request_sha256,action,check_in_at,check_out_at,cancelled,reason,saved_at","history"),
+];
 export const exportTablesFor = (version: number) =>
-  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : []), ...(version >= 17 ? batch7Tables : []), ...(version >= 18 ? reportTables : []), ...(version >= 19 ? [reportReferenceTable] : []), ...(version >= 20 ? personalWorkTables : [])];
+  [...exportTables, ...(version >= 8 ? [lifecycleTable] : []), ...(version >= 9 ? recurringTables : []), ...(version >= 10 ? [attendanceExceptionTable] : []), ...(version >= 11 ? studyPlanTables : []), ...(version >= 12 ? [planVersionTable] : []), ...(version >= 13 ? [planLinkTable] : []), ...(version >= 14 ? [dailyDetails] : []), ...(version >= 15 ? [trackingHistory] : []), ...(version >= 16 ? [reviewHistory] : []), ...(version >= 17 ? batch7Tables : []), ...(version >= 18 ? reportTables : []), ...(version >= 19 ? [reportReferenceTable] : []), ...(version >= 20 ? personalWorkTables : []), ...(version >= 21 ? courseTables : [])];
 
 export const columnLabels: Record<string, string> = {
+ fee_type:"收费类型", expires_on:"收费到期日期", import_json:"工作簿摘要及单元格来源",
+ hour_kind:"课时变动类型", entry_on:"课时日期或余额截止日", quantity_ms:"课时毫秒",
+ term_revision:"收费版本", attendance_json:"原考勤身份及时间", non_billable_ms:"不计费毫秒", reverses:"被撤销课消请求", cancelled:"已撤销考勤",
  punch_on:"个人打卡日期", punch_key:"打卡事项", planned_at:"原计划时间戳", actual_at:"实际时间戳", registered_at:"登记时间戳",
  config_json:"班次设置修订", scope:"配置范围（空值代表每周）",
  reference_on:"参考日报日期", reference_kind:"参考资料来源类别",

@@ -32,7 +32,8 @@ export interface ReportRevision {
   origin:"composed"|"pasted";savedAt:number;confirmedAt:number|null;
 }
 export interface ReportListing {date:string;revision:number;type:ReportType;state:ReportRevision["state"];savedAt:number;confirmedRevision:number|null}
-export interface ReportDay {history:ReportRevision[];settings:ReportSettings;shift?:PersonalShift}
+export interface ReportDay {history:ReportRevision[];settings:ReportSettings;shift?:PersonalShift;
+  courseHours?:{dayMs:number;monthMs:number;dayCount:number;monthCount:number}}
 export interface ReportStatistics {
   values:ReportDraft["attendance"];refs:ReportRef[];notes:string[];halfDayVisits:number|null;needsReview:boolean;
 }

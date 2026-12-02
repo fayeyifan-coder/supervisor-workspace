@@ -25,6 +25,8 @@ import { sopTables, verifySopStructure } from "./sop-schema";
 import {reportTables} from "./daily-report-schema";
 import {verifyReportStructure} from "./daily-report";
 import {personalWorkTables,verifyPersonalWork} from "./personal-work";
+import {feeTables,verifyFeeRecords} from "./course-hours";
+import {clockTable} from "./attendance-clock";
 
 const fourLayouts = [m1Protection, worklogProtection, growthProtection, intakeProtection] as const;
 const fiveLayouts = [...fourLayouts, operationsProtection] as const;
@@ -281,6 +283,13 @@ function summary(dbs: DatabaseSync[], manifest: Omit<Manifest, "databases">): Pr
     verifyPersonalWork(m1);
     if(manifest.m1UpgradedFrom&&(manifest.m1SourceVersion??1)<20&&personalWorkTables.some(table=>count(m1,table)))
       reject("升级新增的个人班次及打卡表必须为空。");
+  }
+  if(m1Version>=21){
+    if(!operations)reject("收费与课时流水需要教务库。");
+    verifyFeeRecords(m1,operations);
+    if(manifest.m1UpgradedFrom&&(manifest.m1SourceVersion??1)<21&&
+      (feeTables.some(table=>count(m1,table))||count(operations,clockTable)))
+      reject("升级新增的收费、课时和到离校历史表必须为空。");
   }
   if (manifest.m1UpgradedFrom && m1Version >= 3 && (manifest.m1SourceVersion ?? 1) < 3 &&
       (count(m1, "parent_concerns") !== 0 || count(m1, "parent_followups") !== 0)) {

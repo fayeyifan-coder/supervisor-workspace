@@ -3,6 +3,8 @@ import type {Student,WorkspaceApi} from "./contracts";
 import type {GroupCommand,GroupFacts,GroupRoster,GroupSlot,GroupStatus,GroupView,GroupVisit} from "./group-attendance";
 import type {GroupPending} from "./group-attendance-journal";
 import {mondayOf,shanghaiMinute,shanghaiParts,shiftDate,studyHours,weekday} from "./schedule-calendar";
+import {BillingToday,CourseHoursPanel} from "./CourseHoursPanel";
+import {feeLabels,type FeeDay,type FeeType} from "./course-hours-model";
 import "./group-attendance.css";
 
 const groupNames={tue:"周二",wed:"周三",thu:"周四",fri:"周五","sat-am":"周六上午","sat-pm":"周六下午","sun-am":"周日上午","sun-pm":"周日下午"};
@@ -20,11 +22,13 @@ function seconds(raw:string):number|null{
 }
 function timeLabel(time:number|null){return time===null?"未登记":shanghaiParts(time).time;}
 
-interface Props {api:WorkspaceApi;students:Student[];visible:boolean;studentFilter?:string;onPrecision:()=>void;onSaved:()=>void;
+interface Props {api:WorkspaceApi;students:Student[];visible:boolean;studentFilter?:string;feeEnabled?:boolean;onPrecision:()=>void;onSaved:()=>void;
   onStudent?:(id:string,trigger:HTMLButtonElement)=>void}
-export function GroupAttendancePanel({api,students,visible,studentFilter,onPrecision,onSaved,onStudent}:Props){
+export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnabled,onPrecision,onSaved,onStudent}:Props){
   const [date,setDate]=useState(today),[slot,setSlot]=useState<GroupSlot>(()=>defaultSlot(today()));
-  const [mode,setMode]=useState<"register"|"roster"|"stats">("register"),[state,setState]=useState<GroupView>();
+  const [mode,setMode]=useState<"register"|"roster"|"stats"|"course">("register"),[state,setState]=useState<GroupView>();
+  const [feeDay,setFeeDay]=useState<{date:string;data:FeeDay}>(),[feeEditing,setFeeEditing]=useState(false);
+  const [feeFilter,setFeeFilter]=useState<FeeType|"">("");
   const [reload,setReload]=useState(0),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [selected,setSelected]=useState<string[]>([]),[batchHours,setBatchHours]=useState("");
   const [retry,setRetry]=useState<GroupCommand[]>([]);
@@ -44,7 +48,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
     setDate(value);setSlot(defaultSlot(value));setSelected([]);setTarget("");setNotice("");
   }
   useEffect(()=>{
-    if(studentFilter){setFilter(studentFilter);setMode("stats");}
+    if(studentFilter&&!feeEditing){setFilter(studentFilter);setMode("stats");}
   },[studentFilter]);
   useEffect(()=>{
     if(!visible)return;
@@ -64,6 +68,14 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
     }).catch(()=>{});
     return()=>{current=false;};
   },[api,visible,reload]);
+  useEffect(()=>{
+    if(!visible||!feeEnabled||mode!=="register")return;
+    let current=true;
+    void api.feeDay(date).then(r=>{
+      if(current){if(r.ok)setFeeDay({date,data:r.value});else setNotice(r.message);}
+    }).catch(()=>{if(current)setNotice("无法读取课包考勤。");});
+    return()=>{current=false;};
+  },[api,visible,mode,feeEnabled,date,reload]);
   const monthStart=date.slice(0,7)+"-01";
   const monthEnd=shiftDate(shiftDate(monthStart,32).slice(0,7)+"-01",-1);
   const first=range==="day"?date:range==="month"?monthStart:range==="custom"?from:monday;
@@ -78,7 +90,9 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
     return()=>{current=false;};
   },[api,visible,mode,first,last,filter,reload]);
   const weekData=state?.week===monday?state:undefined;
-  const rows=weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn")
+  const fees=feeDay?.date===date?feeDay.data:undefined;
+  const rows=weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn"&&
+      (!feeEnabled||!feeFilter||(fees?.types[v.studentId]??"unknown")===feeFilter))
     .sort((a,b)=>(names.get(a.studentId)??"").localeCompare(names.get(b.studentId)??"","zh-CN",{numeric:true}))??[];
   const chosen=rows.filter(v=>selected.includes(v.id));
   const visitForEdit=rows.find(v=>v.id===target);
@@ -152,27 +166,35 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,onPreci
     finally{setBusy(false);setReload(n=>n+1);}
   }
   return <section className="schedule-page group-attendance" aria-label="日期到课"
-      data-profile-switch-draft={busy||retry.length||mode==="roster"&&JSON.stringify(editRoster)!==JSON.stringify(weekData?.roster)?"":undefined}>
+      data-profile-switch-draft={busy||feeEditing||retry.length||mode==="roster"&&JSON.stringify(editRoster)!==JSON.stringify(weekData?.roster)?"":undefined}>
     <header className="group-attendance-head">
       <div><h1>今日到课</h1><p className="muted">{date} · {weekend(date)?slots[slot]:"按日登记"}</p></div>
       <div className="schedule-buttons">
-        <button type="button" className="secondary" aria-pressed={mode==="register"} disabled={busy} onClick={()=>setMode("register")}>到课登记</button>
-        <button type="button" className="secondary" aria-pressed={mode==="roster"} disabled={busy||!weekData} onClick={openRoster}>固定名单</button>
-        <button type="button" className="secondary" aria-pressed={mode==="stats"} disabled={busy} onClick={()=>openStats()}>时长统计</button>
-        <button type="button" className="secondary" disabled={busy} onClick={onPrecision}>精确签到</button>
+        <button type="button" className="secondary" aria-pressed={mode==="register"} disabled={busy||feeEditing} onClick={()=>setMode("register")}>到课登记</button>
+        <button type="button" className="secondary" aria-pressed={mode==="roster"} disabled={busy||feeEditing||!weekData} onClick={openRoster}>固定名单</button>
+        <button type="button" className="secondary" aria-pressed={mode==="stats"} disabled={busy||feeEditing} onClick={()=>openStats()}>时长统计</button>
+        {feeEnabled&&<button type="button" className="secondary" aria-pressed={mode==="course"} disabled={busy||feeEditing} onClick={()=>setMode("course")}>课包课时</button>}
+        <button type="button" className="secondary" disabled={busy||feeEditing} onClick={onPrecision}>精确签到</button>
       </div>
     </header>
     <div className="group-filter">
-      <button type="button" className="secondary" disabled={busy||mode==="roster"} onClick={()=>chooseDate(shiftDate(date,-7))}>上一周</button>
-      <label>机构日期<input type="date" value={date} disabled={busy||mode==="roster"} onChange={e=>chooseDate(e.target.value)}/></label>
-      <button type="button" className="secondary" disabled={busy||mode==="roster"} onClick={()=>chooseDate(today())}>今天</button>
-      <button type="button" className="secondary" disabled={busy||mode==="roster"} onClick={()=>chooseDate(shiftDate(date,7))}>下一周</button>
+      <button type="button" className="secondary" disabled={busy||feeEditing||mode==="roster"} onClick={()=>chooseDate(shiftDate(date,-7))}>上一周</button>
+      <label>机构日期<input type="date" value={date} disabled={busy||feeEditing||mode==="roster"} onChange={e=>chooseDate(e.target.value)}/></label>
+      <button type="button" className="secondary" disabled={busy||feeEditing||mode==="roster"} onClick={()=>chooseDate(today())}>今天</button>
+      <button type="button" className="secondary" disabled={busy||feeEditing||mode==="roster"} onClick={()=>chooseDate(shiftDate(date,7))}>下一周</button>
+      {feeEnabled&&mode==="register"&&<label>收费类型<select value={feeFilter} disabled={busy||feeEditing}
+        onChange={e=>{setFeeFilter(e.target.value as FeeType|"");setSelected([]);}}>
+        <option value="">全部收费类型</option>{Object.entries(feeLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+      </select></label>}
       {weekend(date)&&mode==="register"&&<div className="schedule-buttons" aria-label="半日分组">
         {(["am","pm"] as const).map(value=><button key={value} type="button" className="secondary" aria-pressed={slot===value} disabled={busy}
           onClick={()=>{setSlot(value);setSelected([]);setTarget("");}}>{slots[value]}</button>)}
       </div>}
     </div>
     {notice&&<p className="notice" role="status">{notice}</p>}
+    {feeEnabled&&mode==="register"&&<BillingToday api={api} students={students} date={date} data={fees} disabled={busy}
+      onSaved={()=>{setReload(n=>n+1);onSaved();}} onEditing={setFeeEditing}/>}
+    {feeEnabled&&mode==="course"&&<CourseHoursPanel key={date} api={api} students={students} date={date} studentId={studentFilter} onEditing={setFeeEditing} onSaved={onSaved}/>}
     {journal.kind==="pending"&&journal.receipts&&<p className="notice pending" role="status">
       已提交 {journal.receipts.filter(s=>s==="committed").length} 项 · 未提交 {journal.receipts.filter(s=>s==="uncommitted").length} 项 · 无法确认 {journal.receipts.filter(s=>s==="unknown").length} 项
     </p>}
