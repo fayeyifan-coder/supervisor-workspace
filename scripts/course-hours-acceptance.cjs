@@ -84,13 +84,9 @@ module.exports=async function({main,ui,api,ok,wait,click,select,profileShot,E,ou
  await profileShot("course-hours-review.png");
  await result("feeSave",{kind:"reverse",studentId:a.id,requestId:randomUUID(),entryId:prior.entry.id,reason:"合成确认替代记录"});
  assert.equal((await result("feeSave",{...renewedCharge,requestId:randomUUID()})).remainingMs,29700000);
- await go("学生档案");
- await go("今日到课");
- await wait(()=>has(".group-attendance-head"),"return to attendance");
- await set(".group-filter input[type=date]",yesterday);
- await wait(()=>ui('document.querySelector(".group-attendance-head").textContent.includes('+JSON.stringify(yesterday)+')'),"return to date");
- await click("课包课时",".group-attendance-head button");
- await wait(()=>ui('document.querySelector(".course-section")?.textContent.includes("1.75 小时")'),"course summary");
+ assert.equal((await result("courseHours",reviewPeriod)).totals[0].reviewCount,0);
+ await click("按日",".course-section button");
+ await wait(()=>ui('(()=>{const section=document.querySelector(".course-section");const data=section?.textContent;return data?.includes("1.75 小时")&&!data.includes("已含在确认课消中");})()'),"refreshed course summary");
  await profileShot("course-hours.png");
  await click("导入收费表",".group-attendance button");
  const book=new Excel.Workbook(),terms=book.addWorksheet("有机器"),pack=book.addWorksheet("课包");
@@ -132,18 +128,23 @@ module.exports=async function({main,ui,api,ok,wait,click,select,profileShot,E,ou
  await profileShot("report-course-hours.png");
  // Arrange historical times only inside the isolated packaged process.
  const week=shiftDate(mondayOf(today),-7),wed=shiftDate(week,2),fri=shiftDate(week,4);
+ const operation=async(name,input)=>{
+  const value=await result(name,input);
+  await result("acknowledgeOperation",input.requestId,false);
+  return value;
+ };
  const setClock=at=>main(`Date.now=()=>${at};true`);
  await main("globalThis.acceptanceSystemTime=Date.now;true");
  let exact;
  try{
   await setClock(shanghaiMinute(week,"10:00"));
-  exact=await result("saveSchedulePlan",{kind:"regular",id:randomUUID(),studentId:b.id,requestId:randomUUID(),expectedRevision:0,
+  exact=await operation("saveSchedulePlan",{kind:"regular",id:randomUUID(),studentId:b.id,requestId:randomUUID(),expectedRevision:0,
    startAt:shanghaiMinute(fri,"09:00"),endAt:shanghaiMinute(fri,"11:00")});
   await setClock(shanghaiMinute(fri,"09:00"));
   const change={id:exact.id,attendanceId:exact.id,studentId:b.id,command:"recordAttendance"};
-  const signed=await result("applyLearningChange",{...change,requestId:randomUUID(),expectedRevision:exact.revision,action:"checkIn"});
+  const signed=await operation("applyLearningChange",{...change,requestId:randomUUID(),expectedRevision:exact.revision,action:"checkIn"});
   await setClock(shanghaiMinute(fri,"11:00"));
-  await result("applyLearningChange",{...change,requestId:randomUUID(),expectedRevision:signed.revision,action:"checkOut"});
+  await operation("applyLearningChange",{...change,requestId:randomUUID(),expectedRevision:signed.revision,action:"checkOut"});
  }finally{await main("Date.now=globalThis.acceptanceSystemTime;delete globalThis.acceptanceSystemTime;true");}
  const open=await result("attendanceClock",{studentId:b.id,date:wed,kind:"correction",requestId:randomUUID(),id:randomUUID(),
   expectedRevision:0,inAt:shanghaiMinute(wed,"09:00"),outAt:null,reason:"合成待补录离校"});
