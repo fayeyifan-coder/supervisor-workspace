@@ -26,7 +26,7 @@ export interface GroupFacts {
     attendanceKind?:AttendanceKind; relatedGroups?:string[]}[];
   conflicts:GroupConflict[];
   timedConflicts?:{studentId:string;date:string;clockId:string;preciseId:string}[];
-  statusConflicts?:{studentId:string;date:string;slot:GroupSlot;groupId:string;status:"leave"|"absent"}[];
+  statusConflicts?:{studentId:string;date:string;slot:GroupSlot;groupId:string;status:"leave"|"absent";visitIds:string[]}[];
   timedVisits?:number; halfDayVisits?:number; onsiteMs?:number|null;
   students:number;days:number;count:number;known:number;missing:number;studySeconds:number|null;leave:number;absent:number;
 }
@@ -169,9 +169,10 @@ export function confirmedGroupFacts(db:DatabaseSync,from:string,to:string,studen
   const statusConflicts:NonNullable<GroupFacts["statusConflicts"]>=[];
   for(const row of g){
     if(row.status!=="leave"&&row.status!=="absent")continue;
-    if(e.some(p=>p.studentId===row.studentId&&shanghaiParts(p.checkIn!).date===row.date&&
-      (row.slot==="day"||attendanceHalfDays(row.date,"day",p.checkIn,p.checkOut).includes(row.slot))))
-      statusConflicts.push({studentId:row.studentId,date:row.date,slot:row.slot,groupId:row.id,status:row.status});
+    const visitIds=e.filter(p=>p.studentId===row.studentId&&shanghaiParts(p.checkIn!).date===row.date&&
+      (row.slot==="day"||attendanceHalfDays(row.date,"day",p.checkIn,p.checkOut).includes(row.slot))).map(p=>p.id);
+    if(visitIds.length)
+      statusConflicts.push({studentId:row.studentId,date:row.date,slot:row.slot,groupId:row.id,status:row.status,visitIds});
   }
   const contested=new Set(statusConflicts.map(row=>row.groupId));
   const halfDayVisits=new Set<string>();

@@ -1,10 +1,10 @@
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import type {Result,Student,WorkspaceApi} from "./contracts";
 import {feeLabels,hoursDisplay,hoursInput,type BillableVisit,type ClockChange,type CoursePeriod,type FeeChange,type FeeDay,
   type FeeImportChoice,type FeeImportPreview,type FeeType,type FeeView,type HourEntry,type HourSummary} from "./course-hours-model";
-import type {GroupVisit} from "./group-attendance";
+import type {GroupSlot,GroupVisit} from "./group-attendance";
 import {groupByGrade} from "./grade-groups";
-import {occupiedMilliseconds,shanghaiMinute,shanghaiParts,shiftDate} from "./schedule-calendar";
+import {attendanceHalfDays,occupiedMilliseconds,shanghaiMinute,shanghaiParts,shiftDate} from "./schedule-calendar";
 import "./course-hours.css";
 
 const now=()=>shanghaiParts(Date.now()).date;
@@ -128,8 +128,8 @@ export function StudentFeePanel({api,studentId,refresh,onActivity}:{api:Workspac
 }
 
 type TimedEdit={kind:"time";studentId:string;visit?:BillableVisit}|{kind:"charge";visit:BillableVisit}|{kind:"reverse";entry:HourEntry};
-type RegisterFilter=""|"notHere"|"open"|"left"|"missing"|"review";
-export function BillingToday({api,students,date,data,groups,feeFilter,disabled,onSaved,onEditing,onPresent}:{api:WorkspaceApi;students:Student[];date:string;
+type RegisterFilter=""|"notHere"|"present"|"open"|"left"|"missing"|"review";
+export function BillingToday({api,students,date,slot,data,groups,feeFilter,disabled,onSaved,onEditing,onPresent}:{api:WorkspaceApi;students:Student[];date:string;slot:GroupSlot;
   data?:FeeDay;groups:GroupVisit[];feeFilter:FeeType|"";disabled:boolean;onSaved:()=>void;
   onEditing:(active:boolean)=>void;onPresent:(entries:{id:string;visit?:GroupVisit}[],studySeconds?:number)=>void}){
   const operation=useOperation();
@@ -141,10 +141,11 @@ export function BillingToday({api,students,date,data,groups,feeFilter,disabled,o
   useEffect(()=>{const timer=window.setInterval(()=>setDayNow(now()),10_000);return()=>window.clearInterval(timer);},[]);
   const locked=disabled||operation.busy||operation.unknown;
   const editing=Boolean(editor)||batchTime||operation.busy||operation.unknown;
-  useEffect(()=>{onEditing(editing);return()=>onEditing(false);},[editing,onEditing]);
+  useLayoutEffect(()=>{onEditing(editing);return()=>onEditing(false);},[editing,onEditing]);
   const names=new Map(students.map(s=>[s.id,s.alias]));
   const sameDay=date===dayNow;
   const needsReview=data?.reviews??[];
+  const reversalCutoff=editor?.kind==="reverse"?data?.cutoffs[editor.entry.studentId]:null;
   const gradeGroups=groupByGrade(students);
   const byGroup=new Map(groups.map(v=>[v.studentId,v]));
   const rows=gradeGroups.flatMap(g=>g.students.filter(s=>!grade||g.key===grade)).flatMap(student=>{
@@ -156,13 +157,17 @@ export function BillingToday({api,students,date,data,groups,feeFilter,disabled,o
       !group&&!visits.length&&!query&&type!=="package"||
       !group&&!visits.length&&(student.lifecycleStatus??"active")!=="active")return [];
     const open=visits.find(v=>v.inAt!==null&&v.outAt===null);
-    const review=Boolean(data.contestedStudents?.includes(student.id)||needsReview.some(v=>v.studentId===student.id)||
-      visits.some(v=>v.status==="review"||v.status==="conflict"));
-    const present=visits.length>0||group?.status==="attended";
-    const missing=Boolean(open&&!sameDay||visits.some(v=>v.inAt===null||v.outAt===null&&!sameDay));
-    if(filter==="notHere"&&present||filter==="open"&&(!open||!sameDay)||filter==="left"&&(!visits.some(v=>v.outAt!==null)||open)||
+    const sceneVisits=visits.filter(v=>slot==="day"||(v.kind==="group"?v.slot===slot:attendanceHalfDays(date,v.slot,v.inAt,v.outAt).includes(slot)));
+    const sceneOpen=sceneVisits.some(v=>v.inAt!==null&&v.outAt===null);
+    const contradictions=[...new Set(sceneVisits.flatMap(v=>v.contradictions??[]))];
+    const review=contradictions.length>0||sceneVisits.some(v=>v.status==="review"||v.status==="conflict")||
+      needsReview.some(v=>v.studentId===student.id&&(slot==="day"||v.basis&&attendanceHalfDays(date,"day",v.basis.inAt,v.basis.outAt).includes(slot)));
+    const present=sceneVisits.length>0||group?.status==="attended";
+    const missing=sceneVisits.some(v=>v.kind==="group"&&type!=="package"?v.studySeconds===null:v.inAt===null||v.outAt===null&&!sameDay);
+    if(filter==="notHere"&&present||filter==="present"&&!present||
+      filter==="open"&&(!sceneOpen||!sameDay)||filter==="left"&&(!sceneVisits.some(v=>v.outAt!==null)||sceneOpen)||
       filter==="missing"&&!missing||filter==="review"&&!review)return [];
-    return [{student,visits,group,type,open,review,present,missing}];
+    return [{student,visits,sceneVisits,group,type,open,review,present,missing,contradictions}];
   }).sort((a,b)=>Number(b.group?.planState==="expected")-Number(a.group?.planState==="expected"));
   const selected=rows.filter(row=>picked.includes(row.student.id));
   const billing=selected.filter(row=>row.type==="package");
@@ -224,12 +229,13 @@ export function BillingToday({api,students,date,data,groups,feeFilter,disabled,o
       <button type="button" className="secondary" aria-pressed={showHistory} onClick={()=>setShowHistory(!showHistory)}>当日记录</button></header>
     <Feedback operation={operation}/>
     <div className="group-actions">
-      <label>临时学生或姓名<input type="search" value={search} onChange={e=>{setSearch(e.target.value);setPicked([]);}}/></label>
-      <label>年级<select value={grade} onChange={e=>{setGrade(e.target.value);setPicked([]);}}><option value="">全部年级</option>
+      <label>临时学生或姓名<input type="search" value={search} disabled={editing} onChange={e=>{setSearch(e.target.value);setPicked([]);}}/></label>
+      <label>年级<select value={grade} disabled={editing} onChange={e=>{setGrade(e.target.value);setPicked([]);}}><option value="">全部年级</option>
         {gradeGroups.map(g=><option key={g.key} value={g.key}>{g.label}</option>)}</select></label>
-      <label>到课状态<select value={filter} onChange={e=>{setFilter(e.target.value as RegisterFilter);setPicked([]);}}>
-        <option value="">全部状态</option><option value="notHere">未到课</option><option value="open">在校中</option>
-        <option value="left">已离校</option><option value="missing">待补录</option><option value="review">待复核</option></select></label>
+      <label>到课状态（{slot==="day"?"当日":"本场"}）<select value={filter} disabled={editing} onChange={e=>{setFilter(e.target.value as RegisterFilter);setPicked([]);}}>
+        <option value="">全部状态</option><option value="notHere">未到课</option><option value="present">已到课</option>
+        <option value="open">在校中</option><option value="left">已离校</option><option value="missing">待补录</option>
+        <option value="review">待复核</option></select></label>
     </div>
     {!data?<p role="status">正在读取到课…</p>:!rows.length&&<p className="muted">当前筛选下没有学生。</p>}
     {selected.length>0&&<div className="group-actions">
@@ -250,21 +256,21 @@ export function BillingToday({api,students,date,data,groups,feeFilter,disabled,o
           clockBatch(billing.map(row=>({kind:"correction",id:id(),requestId:id(),studentId:row.student.id,date,expectedRevision:0,inAt:start,outAt:end,reason})));
       }}>确认实际时刻</button><button type="button" className="secondary" onClick={()=>setBatchTime(false)}>取消</button>
     </fieldset>}
-    <div className="course-table"><table><thead><tr><th>选择</th><th>学生</th><th>当天记录</th><th className="course-num">全天已知在校</th><th>操作</th></tr></thead><tbody>
+    <div className="course-table"><table><thead><tr><th>选择</th><th>学生</th><th>{showHistory||slot==="day"?"当天记录":"本场记录"}</th><th className="course-num">全天已知在校</th><th>操作</th></tr></thead><tbody>
       {rows.map(row=>{
-        const {student,visits,type,group,present,review,missing,open:onsite}=row;
+        const {student,visits,sceneVisits,type,group,present,review,missing,contradictions,open:onsite}=row;
         const packageType=type==="package";
-        const actual=occupiedMilliseconds(visits.filter(v=>v.status!=="conflict"&&!data?.contestedStudents?.includes(student.id)));
+        const actual=occupiedMilliseconds(visits.filter(v=>v.status!=="conflict"&&!v.contradictions?.length));
         const cardAction=!packageType&&!review&&!present&&(!group||group.status==="pending");
-        const latest=onsite??visits.at(-1);
+        const latest=sceneVisits.find(v=>v===onsite)??sceneVisits.at(-1);
         const visible=showHistory?visits:latest?[latest]:[];
         return <tr key={student.id}>
           <td><input type="checkbox" aria-label={"选中 "+student.alias} checked={picked.includes(student.id)} disabled={locked||editing}
             onChange={e=>setPicked(e.target.checked?[...picked,student.id]:picked.filter(v=>v!==student.id))}/></td>
           <th scope="row">{student.alias}<small>{student.grade} · {feeLabels[type]}{group?.planState==="expected"&&" · 预计"}</small></th>
-          <td>{review&&<small>待复核 · 请核对实际考勤或请假、缺勤状态</small>}{visible.length?visible.map(v=><div key={v.id} className="course-visit">
+          <td>{review&&<small>{contradictions.length?"考勤矛盾 · 实际到课与"+contradictions.map(s=>s==="leave"?"请假":"缺勤").join("、")+"记录并存，待复核":"待复核 · 请核对实际考勤"}</small>}{visible.length?visible.map(v=><div key={v.id} className="course-visit">
             <span>{timeText(v.inAt)||"—"} 至 {timeText(v.outAt)||"待补录"}</span>
-            <small>{sameDay&&v===onsite?"在校 · ":""}{sourceLabel[v.kind]} · {visitLabel[v.status]}</small>
+            <small>{sameDay&&v===onsite?"在校 · ":""}{sourceLabel[v.kind]} · {v.contradictions?.length?"请假或缺勤与实际到课矛盾":visitLabel[v.status]}</small>
           </div>):<span className="muted">{present?"已到课":group?.status==="leave"?"请假":group?.status==="absent"?"缺勤":"未到校"}</span>}
           {visits.length>1&&!showHistory&&<small>共 {visits.length} 次 · 可查看当日记录</small>}</td>
           <td className="course-num">{hoursDisplay(actual)}{missing&&<small>待补录</small>}</td>
@@ -276,11 +282,11 @@ export function BillingToday({api,students,date,data,groups,feeFilter,disabled,o
             {cardAction&&<button type="button" className="secondary" disabled={locked||editing||date>dayNow}
               onClick={()=>cardPresent([row])}>确认到课</button>}
           </div>{visible.map(v=><div className="course-actions" key={v.id}>
-            {v.kind==="clock"&&<button type="button" className="secondary" disabled={locked||Boolean(editor)}
+            {v.kind==="clock"&&<button type="button" className="secondary" disabled={locked||editing}
               onClick={()=>edit({kind:"time",studentId:student.id,visit:v})}>更正时间</button>}
-            {v.status==="pending"&&<button type="button" className="secondary" disabled={locked||Boolean(editor)}
+            {v.status==="pending"&&<button type="button" className="secondary" disabled={locked||editing}
               onClick={()=>edit({kind:"charge",visit:v})}>核对课消</button>}
-            {v.status==="confirmed"&&v.entry&&<button type="button" className="secondary" disabled={locked||Boolean(editor)}
+            {v.status==="confirmed"&&v.entry&&<button type="button" className="secondary" disabled={locked||editing}
               onClick={()=>edit({kind:"reverse",entry:v.entry!})}>撤销课消</button>}
           </div>)}</td></tr>;
       })}
@@ -290,7 +296,7 @@ export function BillingToday({api,students,date,data,groups,feeFilter,disabled,o
         {" "+timeText(row.inAt)+" 至 "+(timeText(row.outAt)||"待补录")}{row.cancelled&&" · 已撤销"}{row.reason&&" · "+row.reason}</li>)}
     </ul></details>}
     {needsReview.map(entry=><div key={entry.id} className="course-actions"><span>{names.get(entry.studentId)} · 考勤或收费口径待核对 · 原确认课消 {hoursDisplay(entry.quantityMs)}</span>
-      <button type="button" className="secondary" disabled={locked||Boolean(editor)} onClick={()=>edit({kind:"reverse",entry})}>核对并撤销原课消</button></div>)}
+      <button type="button" className="secondary" disabled={locked||editing} onClick={()=>edit({kind:"reverse",entry})}>核对并撤销原课消</button></div>)}
     {editor&&<fieldset className="course-form" disabled={locked}><legend>{editor.kind==="time"?"到离校时间":editor.kind==="charge"?"确认课包课消":"撤销原课消"}</legend>
       {editor.kind==="time"&&<><label>到校<input type="time" step="1" value={inAt} onChange={e=>setInAt(e.target.value)}/></label>
         <label>离校<input type="time" step="1" value={outAt} onChange={e=>setOutAt(e.target.value)}/></label></>}
@@ -299,6 +305,8 @@ export function BillingToday({api,students,date,data,groups,feeFilter,disabled,o
         <label>不计费（小时）<input inputMode="decimal" value={deduction} onChange={e=>setDeduction(e.target.value)}/></label>
         <label>人工课消（小时）<input inputMode="decimal" placeholder="留空采用在校减不计费" value={count} onChange={e=>setCount(e.target.value)}/></label>
       </>}
+      {editor.kind==="reverse"&&reversalCutoff&&editor.entry.date<=reversalCutoff&&
+        <p className="notice course-wide">本笔课消发生于最新余额截止日（{reversalCutoff}）或之前。撤销只保留更正历史，已计入期初余额的课时不会自动恢复。</p>}
       <label>原因<input maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label>
       <div className="course-actions course-wide"><button type="button" className="primary" onClick={save}>{editor.kind==="time"?"保存时间":editor.kind==="charge"?"确认入账":"确认撤销"}</button>
         {editor.kind==="time"&&editor.visit&&<button type="button" className="secondary" disabled={!reason.trim()} onClick={()=>{

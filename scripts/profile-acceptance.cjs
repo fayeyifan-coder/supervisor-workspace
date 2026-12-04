@@ -12,7 +12,7 @@ const exe = fs.realpathSync.native(resolve(exeArg));
 assert(!/^D:\\SupervisorWorkspace\\/i.test(exe));
 assert.equal(process.platform, 'win32');
 const output = resolve(outputArg); fs.mkdirSync(output, { recursive: true });
-const profile = (mode === 'course-hours' ? 'sw-services-v21-course-hours-' : mode === 'personal-work' ? 'sw-services-v20-personal-work-' : mode === 'daily-report' ? 'sw-services-v19-daily-report-' : mode === 'v071' ? 'sw-services-v17-v071-' : mode === 'legacy' ? 'phase2-legacy-' : mode === 'student-management' ? 'sw-services-v8-management-' : mode === 'batch3' ? 'sw-services-v10-batch3-' : mode === 'batch4' ? 'sw-services-v13-batch4-' : mode === 'batch7a-review' ? 'sw-services-v17-sop-review-' : mode === 'batch7a' ? 'sw-services-v17-batch7a-' : mode === 'batch7b' ? 'sw-services-v17-batch7b-' : ['batch6','batch6-closeout','batch6-monthly-signin'].includes(mode) ? 'sw-services-v16-batch6-' : mode === 'batch5' ? 'sw-services-v16-batch5-' : 'sw-services-v6-phase2-') + randomUUID().replaceAll('-', '');
+const profile = (['course-hours','course-hours-closeout'].includes(mode) ? 'sw-services-v21-course-hours-' : mode === 'personal-work' ? 'sw-services-v20-personal-work-' : mode === 'daily-report' ? 'sw-services-v19-daily-report-' : mode === 'v071' ? 'sw-services-v17-v071-' : mode === 'legacy' ? 'phase2-legacy-' : mode === 'student-management' ? 'sw-services-v8-management-' : mode === 'batch3' ? 'sw-services-v10-batch3-' : mode === 'batch4' ? 'sw-services-v13-batch4-' : mode === 'batch7a-review' ? 'sw-services-v17-sop-review-' : mode === 'batch7a' ? 'sw-services-v17-batch7a-' : mode === 'batch7b' ? 'sw-services-v17-batch7b-' : ['batch6','batch6-closeout','batch6-monthly-signin'].includes(mode) ? 'sw-services-v16-batch6-' : mode === 'batch5' ? 'sw-services-v16-batch5-' : 'sw-services-v6-phase2-') + randomUUID().replaceAll('-', '');
 const owner = mode === 'legacy' ? join('D:\\Codex-Development\\Temp',profile) : join('D:\\Codex-Development\\Temp\\sw-student-services-profiles', profile);
 assert(!fs.existsSync(owner));
 const E = "process.mainModule.require('electron')", W = E + '.BrowserWindow.getAllWindows()[0]';
@@ -85,6 +85,10 @@ async function profileShot(name) { await main(W+'.setSize(1100,1000);true');awai
  if (mode === 'course-hours') {
   evidence.courseHours=await require('./course-hours-acceptance.cjs')({main,ui,api,ok,wait,click,select,profileShot,E,output,
    activateSyntheticRecovery,reopen:async()=>{await close();await launch();}});
+  await close();evidence.completed=true;fs.writeFileSync(join(output,'acceptance.json'),JSON.stringify(evidence,null,2));return;
+ }
+ if (mode === 'course-hours-closeout') {
+  evidence.courseHours=await require('./course-hours-closeout-acceptance.cjs')({main,ui,api,ok,wait,click,select,profileShot,E,reopen:async()=>{await close();await launch();}});
   await close();evidence.completed=true;fs.writeFileSync(join(output,'acceptance.json'),JSON.stringify(evidence,null,2));return;
  }
  if (mode === 'personal-work') {

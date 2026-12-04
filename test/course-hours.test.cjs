@@ -4,7 +4,7 @@ const {randomUUID}=require("node:crypto");
 const {DatabaseSync}=require("node:sqlite");
 const {join}=require("node:path");
 const {exportFixture}=require("./export-fixture.cjs");
-const {shanghaiMinute,mondayOf}=require("../build/schedule-calendar.js");
+const {shanghaiMinute,mondayOf,shiftDate}=require("../build/schedule-calendar.js");
 const {confirmedCourseHours,readFeeDay,readFeeView,summarizeCourseHours,verifyFeeRecords}=require("../build/course-hours.js");
 const {readFeeWorkbook,selectedFeeImports,courseHoursText,courseHoursWorkbook}=require("../build/fee-workbook.js");
 const {prepareProtectionRestore,validateProtection,ProtectionFiles}=require("../build/offline-protection.js");
@@ -84,6 +84,42 @@ test("time correction retains original receipt, requires reversal and protects h
  assert.equal(confirmedCourseHours(db,day).dayCount,1);
  assert.throws(()=>record(clock(b)),{code:"invalid"});
  verifyFeeRecords(db,ops);
+});
+
+test("contradictory half-day status blocks only its visit and flags a previously confirmed charge",t=>{
+ const {f,a,b,db,ops,fee,clock,record}=sandbox(t);
+ const saturday=shiftDate(day,1);
+ t.mock.method(Date,"now",()=>shanghaiMinute(saturday,"19:30"));
+ fee(a,"package",{date:cutoff,quantityMs:100*hour});
+ fee(b,"package",{date:cutoff,quantityMs:100*hour});
+ const group=f.operations.groupedAttendance();
+ const apply=(change)=>group.apply({requestId:randomUUID(),...change});
+ apply({kind:"enable",week:mondayOf(saturday)});
+ const am=apply({kind:"visit",studentId:a.id,date:saturday,slot:"am",expectedRevision:0,add:true,status:"absent"}).visit;
+ const on=(time)=>shanghaiMinute(saturday,time);
+ const morning=clock(a,{date:saturday,inAt:on("08:00"),outAt:on("12:00")});
+ const afternoon=clock(a,{date:saturday,inAt:on("13:00"),outAt:on("16:00")});
+ const continuous=clock(b,{date:saturday,inAt:on("10:00"),outAt:on("16:00")});
+ const view=()=>readFeeDay(db,ops,saturday,[a.id,b.id]);
+ const status=(visit)=>view().visits.find(v=>v.id===visit.id);
+ assert.equal(status(morning).status,"conflict");
+ assert.deepEqual(status(morning).contradictions,["absent"]);
+ assert.equal(status(afternoon).status,"pending");
+ assert.equal(status(continuous).status,"pending");
+ assert.throws(()=>record(morning),{code:"conflict"});
+ assert.equal(readFeeView(db,a.id).remainingMs,100*hour);
+ const pmView=record(afternoon);
+ assert.equal(pmView.remainingMs,97*hour);
+ assert.throws(()=>record(morning),{code:"conflict"});
+ const pending=apply({kind:"visit",studentId:a.id,date:saturday,slot:"am",expectedRevision:am.revision,status:"pending"}).visit;
+ assert.equal(record(morning).remainingMs,93*hour);
+ apply({kind:"visit",studentId:a.id,date:saturday,slot:"am",expectedRevision:pending.revision,status:"leave"});
+ assert.deepEqual(status(morning).contradictions,["leave"]);
+ assert.equal(status(afternoon).status,"confirmed");
+ assert.deepEqual(view().reviews.map(v=>v.basis.id),[morning.id]);
+ assert.equal(readFeeView(db,a.id).remainingMs,93*hour);
+ const stats=group.stats(saturday,saturday,b.id);
+ assert.deepEqual([stats.students,stats.halfDayVisits,stats.timedVisits,stats.onsiteMs],[1,2,1,6*hour]);
 });
 
 test("split group versus exact timing stays unresolved until paired, and a booked group cannot be charged twice",t=>{

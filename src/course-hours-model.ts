@@ -36,12 +36,15 @@ export type FeeChange = { requestId: string; studentId: string } & (
 );
 export interface FeeView { terms: FeeTerm[]; entries: HourEntry[]; remainingMs: number | null; cutoff: string | null }
 export interface BillableVisit {
-  id: string; kind: AttendanceKind; studentId: string; date: string; revision: number;
+  id: string; kind: AttendanceKind; studentId: string; date: string; slot: "day" | "am" | "pm"; revision: number;
   inAt: number | null; outAt: number | null; onsiteMs: number | null; studySeconds: number | null;
   status: "missingTime" | "conflict" | "priorBalance" | "missingBalance" | "pending" | "confirmed" | "review" | "notPackage";
-  entry: HourEntry | null;
+  entry: HourEntry | null; contradictions?: ("leave" | "absent")[];
 }
-export interface FeeDay { types: Record<string, FeeType>; visits: BillableVisit[]; reviews: HourEntry[]; contestedStudents?:string[]; clockHistory?:ClockVisit[] }
+export interface FeeDay {
+  types: Record<string, FeeType>; cutoffs: Record<string, string | null>; visits: BillableVisit[]; reviews: HourEntry[];
+  contestedStudents?: string[]; clockHistory?: ClockVisit[];
+}
 export interface CoursePeriod { label: string; from: string; to: string }
 export interface CourseTotals { onsiteMs: number; studySeconds: number | null; confirmedMs: number; pendingMs: number; reviewMs: number; reviewCount: number; incomplete: number }
 export interface HourSummary {

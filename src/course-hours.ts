@@ -133,25 +133,25 @@ export function readFeeDay(m1:DatabaseSync,ops:DatabaseSync,rawDate:unknown,stud
   const today=shanghaiParts(now).date;
   const facts=confirmedGroupFacts(ops,on,on);
   const normalized=facts.visits.map(v=>({
-    id:v.id,kind:v.attendanceKind??v.source,studentId:v.studentId,date:v.date,revision:v.revision,
+    id:v.id,kind:v.attendanceKind??v.source,studentId:v.studentId,date:v.date,slot:v.slot,revision:v.revision,
     inAt:v.checkIn,outAt:v.checkOut,studySeconds:v.studySeconds,relatedGroups:v.relatedGroups??[],certain:true,
   }));
   const present=new Set(normalized.flatMap(v=>[v.id,...v.relatedGroups]));
   const unresolved=new Set(facts.conflicts.flatMap(row=>[row.preciseId,row.visitId]));
   for(const v of listGroupVisits(ops,on,on))if(v.status==="attended"&&!present.has(v.id))normalized.push({
-    id:v.id,kind:"group",studentId:v.studentId,date:on,revision:v.revision,inAt:v.checkInAt,outAt:v.checkOutAt,
+    id:v.id,kind:"group",studentId:v.studentId,date:on,slot:v.slot,revision:v.revision,inAt:v.checkInAt,outAt:v.checkOutAt,
     studySeconds:v.studySeconds,relatedGroups:[],certain:false,
   });
   for(const v of readClockVisits(ops,on,on))if(!v.cancelled&&!present.has(v.id))normalized.push({
-    id:v.id,kind:"clock",studentId:v.studentId,date:on,revision:v.revision,inAt:v.inAt,outAt:v.outAt,
+    id:v.id,kind:"clock",studentId:v.studentId,date:on,slot:"day",revision:v.revision,inAt:v.inAt,outAt:v.outAt,
     studySeconds:null,relatedGroups:[],certain:false,
   });
   const start=shanghaiMinute(on,"00:00")!;
   const precise=ops.prepare(`SELECT id,student_id AS studentId,revision,check_in_at AS inAt,check_out_at AS outAt FROM attendance_plans
     WHERE status='attended' AND check_in_at>=? AND check_in_at<?`).all(start,start+maxDay) as unknown as
     Pick<BillableVisit,"id"|"studentId"|"revision"|"inAt"|"outAt">[];
-  for(const v of precise)if(!present.has(v.id))normalized.push({...v,kind:"precise",date:on,studySeconds:null,relatedGroups:[],certain:false});
-  const types:FeeDay["types"]={},balances=new Map<string,{cutoff:string|null;charges:HourEntry[]}>();
+  for(const v of precise)if(!present.has(v.id))normalized.push({...v,kind:"precise",date:on,slot:"day",studySeconds:null,relatedGroups:[],certain:false});
+  const types:FeeDay["types"]={},cutoffs:FeeDay["cutoffs"]={},activeCharges=new Map<string,HourEntry[]>();
   const correctedGroups=new Map<string,Set<string>>();
   const reviews=new Map<string,HourEntry>();
   const ids=new Set([...studentIds,...normalized.map(v=>v.studentId)]);
@@ -160,15 +160,15 @@ export function readFeeDay(m1:DatabaseSync,ops:DatabaseSync,rawDate:unknown,stud
     const effectiveTerm=termAt(term,on);
     types[id]=effectiveTerm?.type??"unknown";
     const charges=currentCharges(data);
-    balances.set(id,{cutoff:openingAt(data,today)?.date??null,charges});
+    cutoffs[id]=openingAt(data,today)?.date??null;
+    activeCharges.set(id,charges);
     for(const item of charges)if(item.date===on&&(effectiveTerm?.type!=="package"||!normalized.some(v=>v.studentId===id&&sameSource(item.basis,v)&&v.certain)))
       reviews.set(item.id,item);
   }
   const visits=normalized.map((v):BillableVisit=>{
-    const view=balances.get(v.studentId)!;
     const onsiteMs=v.inAt===null||v.outAt===null||v.outAt<v.inAt?null:v.outAt-v.inAt;
     const groups=v.kind==="group"?[v.id]:v.relatedGroups;
-    const matching=view.charges.filter(e=>{
+    const matching=(activeCharges.get(v.studentId)??[]).filter(e=>{
       const basis=e.basis;
       if(!basis)return false;
       if(e.date===on&&(basis.kind===v.kind&&basis.id===v.id||
@@ -183,14 +183,16 @@ export function readFeeDay(m1:DatabaseSync,ops:DatabaseSync,rawDate:unknown,stud
     const entry=changed[0]??matching[0]??null;
     const overlaps=normalized.some(other=>other.id!==v.id&&other.studentId===v.studentId&&v.inAt!==null&&other.inAt!==null&&
       Math.max(v.inAt,other.inAt)<Math.min(v.outAt??Infinity,other.outAt??Infinity));
-    const blocked=!v.certain||unresolved.has(v.id)||overlaps;
+    const contradictions=[...new Set((facts.statusConflicts??[]).filter(row=>row.visitIds.includes(v.id)).map(row=>row.status))];
+    const blocked=!v.certain||unresolved.has(v.id)||overlaps||contradictions.length>0;
+    const cutoff=cutoffs[v.studentId];
     const status=types[v.studentId]!=="package"?"notPackage":blocked?"conflict":onsiteMs===null?"missingTime":
-      changed.length?"review":entry?"confirmed":!view.cutoff?"missingBalance":on<=view.cutoff?"priorBalance":"pending";
+      changed.length?"review":entry?"confirmed":!cutoff?"missingBalance":on<=cutoff?"priorBalance":"pending";
     for(const item of blocked?matching:changed)reviews.set(item.id,item);
-    return {kind:v.kind,id:v.id,studentId:v.studentId,date:on,revision:v.revision,inAt:v.inAt,outAt:v.outAt,onsiteMs,
-      studySeconds:v.studySeconds,status,entry};
+    return {kind:v.kind,id:v.id,studentId:v.studentId,date:on,slot:v.slot,revision:v.revision,inAt:v.inAt,outAt:v.outAt,onsiteMs,
+      studySeconds:v.studySeconds,status,entry,...(contradictions.length?{contradictions}:{})};
   });
-  return {types,visits,reviews:[...reviews.values()],contestedStudents:[...new Set([
+  return {types,cutoffs,visits,reviews:[...reviews.values()],contestedStudents:[...new Set([
     ...(facts.statusConflicts??[]),...(facts.timedConflicts??[]),...facts.conflicts,
   ].map(row=>row.studentId))]};
 }
@@ -244,6 +246,7 @@ export function writeFeeChange(m1:DatabaseSync,ops:DatabaseSync,raw:unknown,sour
   if(change.kind==="charge"){
     const day=readFeeDay(m1,ops,change.date,[studentId],now);
     const visit=day.visits.find(v=>v.studentId===studentId&&v.id===change.basis.id&&v.kind===change.basis.kind);
+    if(visit?.contradictions?.length)return conflict("实际到课与同场次的请假或缺勤记录矛盾。请核对考勤后再确认课消。");
     if(visit?.status==="review")return conflict("该次到课关联未撤销的原课消。请核对并撤销原课消后再确认。");
     if(!visit||visit.revision!==change.basis.revision||visit.status!=="pending"||visit.onsiteMs===null||visit.inAt===null||
       visit.outAt===null||visit.outAt>now)return conflict("考勤、余额或原课消已变化。请重新读取并核对。");
