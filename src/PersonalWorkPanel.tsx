@@ -1,8 +1,8 @@
 import {useEffect,useRef,useState} from "react";
 import type {WorkspaceApi} from "./contracts";
 import {personalHours,personalShiftLabels,personalWeekdays,punchLabels,
-  type PersonalChange,type PersonalDay,type PersonalPunchSlot,type PersonalShift} from "./personal-work-model";
-import {shanghaiParts} from "./schedule-calendar";
+  type PersonalWorkRequest,type PersonalDay,type PersonalPunchSlot,type PersonalShift} from "./personal-work-model";
+import {mondayOf,shanghaiParts,shiftDate} from "./schedule-calendar";
 import "./personal-work.css";
 
 const shifts=Object.entries(personalShiftLabels) as [PersonalShift,string][];
@@ -10,14 +10,18 @@ const time=(stamp:number)=>shanghaiParts(stamp).time;
 const when=(stamp:number)=>{const value=shanghaiParts(stamp);return value.date+" "+value.time;};
 type Edit={kind:"week";shifts:PersonalShift[];weekendPunches:boolean}
   | {kind:"override";shift:PersonalShift|null}
-  | {kind:"backfill";slot:PersonalPunchSlot;actualTime:string};
+  | {kind:"backfill";slot:PersonalPunchSlot;actualTime:string}
+  | {kind:"batch";dates:PersonalDay[];values:Record<string,string>};
+const missing=(day:PersonalDay)=>day.slots.filter(slot=>slot.active&&slot.history[0]?.actualAt==null);
 
 export function PersonalWorkPanel({api,date,visible,onActivity}:{api:WorkspaceApi;date:string;visible:boolean;
   onActivity:(state:{dirty:boolean;busy:boolean})=>void}){
   const [day,setDay]=useState<PersonalDay>(),[reload,setReload]=useState(0);
-  const [edit,setEdit]=useState<Edit>(),[pending,setPending]=useState<PersonalChange>();
+  const [edit,setEdit]=useState<Edit>(),[pending,setPending]=useState<PersonalWorkRequest>();
   const [notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[now,setNow]=useState(Date.now);
   const saving=useRef(false);
+  const [week,setWeek]=useState<{monday:string;days:PersonalDay[]}>();
+  const monday=mondayOf(date);
   const current=day?.date===date?day:undefined;
   const today=shanghaiParts(now).date;
   const dirty=Boolean(edit||pending);
@@ -42,7 +46,16 @@ export function PersonalWorkPanel({api,date,visible,onActivity}:{api:WorkspaceAp
     }).catch(()=>{if(active)setNotice("无法读取当天个人班次。");});
     return()=>{active=false;};
   },[api,date,reload,visible]);
-  function request(input:PersonalChange){
+  useEffect(()=>{
+    if(!visible)return;
+    let active=true;
+    void Promise.all(Array.from({length:7},(_,i)=>api.personalDay(shiftDate(monday,i)))).then(results=>{
+      if(active)setWeek(results.every(r=>r.ok)?{monday,days:results.flatMap(r=>r.ok?[r.value]:[])}:undefined);
+    }).catch(()=>{if(active)setWeek(undefined);});
+    return()=>{active=false;};
+  },[api,monday,visible,reload]);
+  const availableWeek=week?.monday===monday?week.days:[];
+  function request(input:PersonalWorkRequest){
     if(saving.current)return;
     saving.current=true;setBusy(true);setNotice("");
     void api.personalChange(input).then(result=>{
@@ -54,7 +67,7 @@ export function PersonalWorkPanel({api,date,visible,onActivity}:{api:WorkspaceAp
       }
       setPending(undefined);setEdit(undefined);setNow(Date.now());setReload(value=>value+1);
       setNotice(input.kind==="week"?"每周默认班次已保存，从明天起生效。":
-        input.kind==="override"?"该日班次已更新。":input.mode==="revoke"?"已撤销确认，原登记保留在历史。":"个人打卡已登记。");
+        input.kind==="override"?"该日班次已更新。":input.kind==="punchBatch"?"实际打卡已集中补记。":input.mode==="revoke"?"已撤销确认，原登记保留在历史。":"个人打卡已登记。");
     }).catch(()=>{setPending(input);setNotice("保存结果待核对，请重试同一请求。");})
       .finally(()=>{saving.current=false;setBusy(false);});
   }
@@ -76,7 +89,15 @@ export function PersonalWorkPanel({api,date,visible,onActivity}:{api:WorkspaceAp
     {!current&&!busy&&<button type="button" className="secondary" onClick={()=>setReload(value=>value+1)}>重新读取班次</button>}
     {current&&<>
       {!current.slots.length&&<p className="muted">{current.shift==="rest"?"休息日，无计划打卡。":"该日未启用周末打卡计划。"}</p>}
-      {current.slots.length>0&&<ul className="personal-punches">{current.slots.map(slot=>{
+      <div className="schedule-buttons">
+        <button type="button" className="primary" disabled={locked||Boolean(edit)||date>today||!missing(current).length}
+          onClick={()=>setEdit({kind:"batch",dates:[current],values:{}})}>补记当天</button>
+        <button type="button" className="secondary" disabled={locked||Boolean(edit)||!availableWeek.some(d=>d.date<=today&&missing(d).length)}
+          onClick={()=>setEdit({kind:"batch",dates:availableWeek.filter(d=>d.date<=today&&missing(d).length),values:{}})}>集中补记本周</button>
+      </div>
+      {availableWeek.length>0&&<details><summary>本周遗漏</summary><ul>{availableWeek.filter(d=>d.date<=today).map(d=><li key={d.date}>
+        {d.date} · {missing(d).length} 项待补记</li>)}</ul></details>}
+      {current.slots.length>0&&<details><summary>实时打卡与登记历史</summary><ul className="personal-punches">{current.slots.map(slot=>{
         const latest=slot.history[0],confirmed=latest?.actualAt!=null;
         const due=!confirmed&&slot.active&&now>=slot.plannedAt;
         const status=confirmed?"已确认":!slot.active?"保留历史":due?"已到点 · 待确认":"待到点";
@@ -101,7 +122,7 @@ export function PersonalWorkPanel({api,date,visible,onActivity}:{api:WorkspaceAp
               {row.actualAt!==null&&" · 实际 "+time(row.actualAt)} · 登记 {when(row.registeredAt)}
             </li>)}</ol></details>}
         </li>;
-      })}</ul>}
+      })}</ul></details>}
       <div className="schedule-buttons personal-shift-actions">
         <button type="button" className="secondary" disabled={locked||Boolean(edit)}
           onClick={()=>setEdit({kind:"week",shifts:[...current.weekly.shifts],weekendPunches:current.weekly.weekendPunches})}>设置每周班次</button>
@@ -110,6 +131,15 @@ export function PersonalWorkPanel({api,date,visible,onActivity}:{api:WorkspaceAp
       </div>
       {edit&&<form className="personal-shift-editor" onSubmit={event=>{
         event.preventDefault();
+        if(edit.kind==="batch"){
+          const punches=edit.dates.flatMap(d=>missing(d).flatMap(slot=>{
+            const actualTime=edit.values[d.date+"/"+slot.key];
+            return actualTime?[{kind:"punch" as const,requestId:crypto.randomUUID(),expectedRevision:slot.history[0]?.revision??0,
+              date:d.date,key:slot.key,mode:"backfill" as const,plannedAt:slot.plannedAt,actualTime}]:[];
+          }));
+          if(punches.length&&window.confirm("确认按所填实际时刻保存 "+punches.length+" 项？"))request({kind:"punchBatch",punches});
+          return;
+        }
         if(edit.kind==="backfill"){if(edit.actualTime)punch(edit.slot,"backfill",edit.actualTime);return;}
         if(edit.kind==="week")request({...edit,requestId:crypto.randomUUID(),expectedRevision:current.weekly.revision});
         else request({...edit,date,requestId:crypto.randomUUID(),expectedRevision:current.override.revision});
@@ -131,11 +161,23 @@ export function PersonalWorkPanel({api,date,visible,onActivity}:{api:WorkspaceAp
               <option value="">沿用每周默认班次</option>{shifts.map(([value,name])=><option key={value} value={value}>{name}</option>)}
             </select></label><p className="muted">仅更改该日个人安排，已登记的打卡保留原计划。</p>
           </>}
+          {edit.kind==="batch"&&<>
+            <legend>集中补记实际打卡</legend>
+            <p className="muted">请核对实际时刻，无法确认的留空。计划时刻只填入草稿。</p>
+            <button type="button" className="secondary" onClick={()=>setEdit({...edit,values:{
+              ...Object.fromEntries(edit.dates.flatMap(d=>missing(d).map(slot=>[d.date+"/"+slot.key,
+                slot.plannedAt<=now?time(slot.plannedAt):""]))),...edit.values
+            }})}>按计划时刻填充空白草稿</button>
+            {edit.dates.map(d=><fieldset key={d.date}><legend>{d.date}</legend><div className="personal-shift-grid">
+              {missing(d).map(slot=>{const key=d.date+"/"+slot.key;return <label key={key}>{punchLabels[slot.key]}（{time(slot.plannedAt)}）
+                <input type="time" value={edit.values[key]??""} onChange={e=>setEdit({...edit,values:{...edit.values,[key]:e.target.value}})}/></label>;})}
+            </div></fieldset>)}
+          </>}
           {edit.kind==="backfill"&&<>
             <legend>补记{punchLabels[edit.slot.key]}</legend><label>实际打卡时刻（上海时间）<input required type="time"
               value={edit.actualTime} onChange={e=>setEdit({...edit,actualTime:e.target.value})}/></label>
           </>}
-          <div className="schedule-buttons"><button type="submit">{edit.kind==="backfill"?"保存补记":"保存班次"}</button>
+          <div className="schedule-buttons"><button type="submit">{edit.kind==="backfill"||edit.kind==="batch"?"保存补记":"保存班次"}</button>
             <button type="button" className="secondary" onClick={()=>setEdit(undefined)}>取消个人编辑</button></div>
         </fieldset>
       </form>}

@@ -16,7 +16,7 @@ import { sopSchema, sopTables, sopIndexes, verifySopStructure } from "./sop-sche
 import { readSopDraft, writeSop } from "./sop";
 import type { SopSource } from "./sop-model";
 import {reportSchema,reportTables,reportIndexes,reportReferenceSchema} from "./daily-report-schema";
-import {personalWorkSchema,personalWorkIndexes,personalWorkTables,verifyPersonalWork,writePersonalWork} from "./personal-work";
+import {personalWorkSchema,personalWorkIndexes,personalWorkTables,verifyPersonalWork,writePersonalWorkRequest} from "./personal-work";
 import {verifyReportStructure,writeReport} from "./daily-report";
 import {feeSchema,feeIndexes,feeTables,verifyFeeRecords,writeFeeChange} from "./course-hours";
 import type {FeeSource} from "./course-hours-model";
@@ -505,7 +505,7 @@ export class WorkspaceDatabase {
 
   savePersonalWork(raw:unknown){
     if(this.version<20)throw new WorkspaceFault("invalid","个人班次与打卡需要 v20 档案。");
-    return this.write(()=>writePersonalWork(this.db,raw));
+    return this.write(()=>writePersonalWorkRequest(this.db,raw));
   }
 
   saveFeeChanges(ops:DatabaseSync,requests:readonly {change:unknown;source:FeeSource|null}[]){

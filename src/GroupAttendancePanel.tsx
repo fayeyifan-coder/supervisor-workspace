@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import type {Student,WorkspaceApi} from "./contracts";
 import type {GroupCommand,GroupFacts,GroupRoster,GroupSlot,GroupStatus,GroupView,GroupVisit} from "./group-attendance";
 import type {GroupPending} from "./group-attendance-journal";
@@ -27,11 +27,13 @@ interface Props {api:WorkspaceApi;students:Student[];visible:boolean;studentFilt
 export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnabled,onPrecision,onSaved,onStudent}:Props){
   const [date,setDate]=useState(today),[slot,setSlot]=useState<GroupSlot>(()=>defaultSlot(today()));
   const [mode,setMode]=useState<"register"|"roster"|"stats"|"course">("register"),[state,setState]=useState<GroupView>();
+  const [currentDate,setCurrentDate]=useState(today);
   const [feeDay,setFeeDay]=useState<{date:string;data:FeeDay}>(),[feeEditing,setFeeEditing]=useState(false);
   const [feeFilter,setFeeFilter]=useState<FeeType|"">("");
   const [reload,setReload]=useState(0),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [selected,setSelected]=useState<string[]>([]),[batchHours,setBatchHours]=useState("");
   const [retry,setRetry]=useState<GroupCommand[]>([]);
+  const submitting=useRef(false);
   const [journal,setJournal]=useState<GroupPending>({kind:"empty"});
   const [target,setTarget]=useState("");
   const [transferDate,setTransferDate]=useState(""),[transferSlot,setTransferSlot]=useState<GroupSlot>("day");
@@ -47,6 +49,13 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
     if(!value)return;
     setDate(value);setSlot(defaultSlot(value));setSelected([]);setTarget("");setNotice("");
   }
+  useEffect(()=>{
+    if(!visible)return;
+    const tick=()=>{const next=today();if(next!==currentDate&&!busy&&!feeEditing&&!retry.length){
+      if(date===currentDate)chooseDate(next);setCurrentDate(next);
+    }};
+    tick();const timer=window.setInterval(tick,10_000);return()=>window.clearInterval(timer);
+  },[visible,currentDate,date,busy,feeEditing,retry.length]);
   useEffect(()=>{
     if(studentFilter&&!feeEditing){setFilter(studentFilter);setMode("stats");}
   },[studentFilter]);
@@ -71,6 +80,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
   useEffect(()=>{
     if(!visible||!feeEnabled||mode!=="register")return;
     let current=true;
+    setFeeDay(undefined);
     void api.feeDay(date).then(r=>{
       if(current){if(r.ok)setFeeDay({date,data:r.value});else setNotice(r.message);}
     }).catch(()=>{if(current)setNotice("无法读取课包考勤。");});
@@ -100,8 +110,8 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
   const withdrawn=weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.id in weekData.restoreTargets)??[];
   function select(key:string,value:boolean){setSelected(old=>value?[...new Set([...old,key])]:old.filter(x=>x!==key));}
   async function submit(commands:GroupCommand[],after?:()=>void){
-    if(busy||!commands.length)return;
-    setBusy(true);
+    if(busy||submitting.current||!commands.length)return;
+    submitting.current=true;setBusy(true);
     setRetry([]);
     let offset=0;
     try{
@@ -123,7 +133,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
       setNotice(issues.length?"已保存 "+done+" 项，"+(commands.length-done)+" 项待处理。"+[...new Set(issues)].join(" "):"已保存 "+done+" 项。");
       if(done===commands.length)after?.();
     }catch{setRetry(commands.slice(offset));setNotice("保存结果待核对。可用原请求重试。");}
-    finally{setBusy(false);setReload(n=>n+1);onSaved();}
+    finally{submitting.current=false;setBusy(false);setFeeDay(undefined);setReload(n=>n+1);onSaved();}
   }
   function command(v:GroupVisit,fields:Partial<Pick<Extract<GroupCommand,{kind:"visit"}>,"status"|"studySeconds"|"note"|"checkInAt"|"checkOutAt">>):GroupCommand{
     return {kind:"visit",requestId:requestId(),studentId:v.studentId,date:v.date,slot:v.slot,expectedRevision:v.revision,...fields};
@@ -192,8 +202,11 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
       </div>}
     </div>
     {notice&&<p className="notice" role="status">{notice}</p>}
-    {feeEnabled&&mode==="register"&&<BillingToday api={api} students={students} date={date} data={fees} disabled={busy}
-      onSaved={()=>{setReload(n=>n+1);onSaved();}} onEditing={setFeeEditing}/>}
+    {feeEnabled&&mode==="register"&&<BillingToday key={date+"/"+slot} api={api} students={students} date={date} data={fees}
+      groups={weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn")??[]} feeFilter={feeFilter}
+      disabled={busy||!weekData||!fees} onSaved={()=>{setFeeDay(undefined);setReload(n=>n+1);onSaved();}} onEditing={setFeeEditing}
+      onPresent={(entries,studySeconds)=>void submit(entries.map(({id,visit})=>visit?command(visit,{status:"attended",studySeconds}):
+        {kind:"visit",requestId:requestId(),studentId:id,date,slot,expectedRevision:0,status:"attended",studySeconds,add:true}))}/> }
     {feeEnabled&&mode==="course"&&<CourseHoursPanel key={date} api={api} students={students} date={date} studentId={studentFilter} onEditing={setFeeEditing} onSaved={onSaved}/>}
     {journal.kind==="pending"&&journal.receipts&&<p className="notice pending" role="status">
       已提交 {journal.receipts.filter(s=>s==="committed").length} 项 · 未提交 {journal.receipts.filter(s=>s==="uncommitted").length} 项 · 无法确认 {journal.receipts.filter(s=>s==="unknown").length} 项
@@ -217,7 +230,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
         <input type="checkbox" checked={editRoster[group].includes(student.id)} disabled={busy} onChange={e=>patchRoster([student.id],e.target.checked)}/>
         {student.alias}{!active.includes(student)&&"（暂停或归档）"}</label>)}</div>
     </section>}
-    {mode==="register"&&weekData&&<section className="group-work">
+    {mode==="register"&&weekData&&<details className="group-work" open={!feeEnabled}><summary>分组安排与学习时长</summary>
       {!weekData.enabled&&<p><button type="button" className="primary" disabled={busy}
         onClick={()=>void submit([{kind:"enable",week:monday,requestId:requestId()}])}>启用本周安排</button> <span className="muted">按适用的固定名单建立本周安排。</span></p>}
       <div className="group-actions">
@@ -294,7 +307,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
               preciseId:item.preciseId,visitId:item.visitId,expectedPreciseRevision:item.preciseRevision,expectedVisitRevision:item.visitRevision,choice}])}>{choice==="same"?"确认同一次":"确认不同次"}</button>)}
         </div>)}
       </section>}
-    </section>}
+    </details>}
     {mode==="stats"&&<section className="group-work" aria-label="学习时长统计">
       <div className="group-actions">
         <label>统计周期<select value={range} onChange={e=>setRange(e.target.value as typeof range)}>
@@ -309,7 +322,16 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
         <div><dt>{filter?"到课天数":"到课人天"}</dt><dd>{facts.days}</dd></div>
         <div><dt>确认学习时长</dt><dd>{studyHours(facts.studySeconds)}</dd></div><div><dt>时长待补录</dt><dd>{facts.missing} 次</dd></div>
         <div><dt>请假 / 缺勤</dt><dd>{facts.leave} / {facts.absent}</dd></div>
+        <div><dt>带实际时间的到课</dt><dd>{facts.timedVisits??0} 次</dd></div>
+        <div><dt>上午与下午到课人次</dt><dd>{facts.halfDayVisits??0} 次</dd></div>
+        <div><dt>已知在校时长</dt><dd>{studyHours(facts.onsiteMs===null||facts.onsiteMs===undefined?null:facts.onsiteMs/1000)}</dd></div>
       </dl>
+      {Boolean(facts.timedConflicts?.length||facts.statusConflicts?.length)&&<section className="group-review"><h2>考勤状态待核对</h2><ul>
+        {facts.timedConflicts?.map(v=><li key={v.clockId+v.preciseId}>{v.date} · {names.get(v.studentId)} · 到离校与精确签到实际时段重叠
+          <button type="button" className="secondary" onClick={()=>{chooseDate(v.date);setMode("register");}}>去核对</button></li>)}
+        {facts.statusConflicts?.map(v=><li key={v.groupId}>{v.date} · {names.get(v.studentId)} · {slots[v.slot]} · 实际到课与{statusNames[v.status]}状态并存
+          <button type="button" className="secondary" onClick={()=>{chooseDate(v.date);setSlot(v.slot);setMode("register");}}>去核对</button></li>)}
+      </ul></section>}
       {facts.conflicts.length>0&&<section className="group-review"><h2>未核对的实际到课</h2><ul>
         {facts.conflicts.map(v=><li key={v.preciseId+v.visitId}>{v.date} · {names.get(v.studentId)} · {slots[v.slot]} · 分组时长 {studyHours(v.studySeconds)}
           {" "}<button type="button" className="secondary" onClick={()=>{chooseDate(v.date);setSlot(v.slot);setMode("register");}}>去核对</button></li>)}</ul></section>}

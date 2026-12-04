@@ -2,8 +2,9 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import type {Result,Student,WorkspaceApi} from "./contracts";
 import {feeLabels,hoursDisplay,hoursInput,type BillableVisit,type ClockChange,type CoursePeriod,type FeeChange,type FeeDay,
   type FeeImportChoice,type FeeImportPreview,type FeeType,type FeeView,type HourEntry,type HourSummary} from "./course-hours-model";
+import type {GroupVisit} from "./group-attendance";
 import {groupByGrade} from "./grade-groups";
-import {shanghaiMinute,shanghaiParts,shiftDate} from "./schedule-calendar";
+import {occupiedMilliseconds,shanghaiMinute,shanghaiParts,shiftDate} from "./schedule-calendar";
 import "./course-hours.css";
 
 const now=()=>shanghaiParts(Date.now()).date;
@@ -88,7 +89,8 @@ export function StudentFeePanel({api,studentId,refresh,onActivity}:{api:Workspac
   return <section className="panel course-section" data-profile-switch-draft={edit||locked?"":undefined}>
     <header className="course-head"><div><h2>收费与课时</h2><div className="course-current">
       <strong>{feeLabels[current?.type??"unknown"]}</strong>
-      {current?.type==="package"?<>剩余 <strong>{hoursDisplay(value?.remainingMs??null)}</strong></>:
+      {current?.type==="package"?<>剩余 <strong>{hoursDisplay(value?.remainingMs??null)}</strong>{value?.remainingMs!=null&&value.remainingMs<=0&&
+        <small role="status">{value.remainingMs<0?"余额为负，请核对课消或续包。":"余额为零，请核对后续安排。"}</small>}</>:
         current?.expiresOn&&<>到期 <strong>{current.expiresOn}</strong></>}
     </div></div>
     <button type="button" className="secondary" disabled={!value||locked||Boolean(edit)} onClick={()=>start("term")}>登记收费版本</button></header>
@@ -126,20 +128,65 @@ export function StudentFeePanel({api,studentId,refresh,onActivity}:{api:Workspac
 }
 
 type TimedEdit={kind:"time";studentId:string;visit?:BillableVisit}|{kind:"charge";visit:BillableVisit}|{kind:"reverse";entry:HourEntry};
-export function BillingToday({api,students,date,data,disabled,onSaved,onEditing}:{api:WorkspaceApi;students:Student[];date:string;
-  data?:FeeDay;disabled:boolean;onSaved:()=>void;onEditing:(active:boolean)=>void}){
+type RegisterFilter=""|"notHere"|"open"|"left"|"missing"|"review";
+export function BillingToday({api,students,date,data,groups,feeFilter,disabled,onSaved,onEditing,onPresent}:{api:WorkspaceApi;students:Student[];date:string;
+  data?:FeeDay;groups:GroupVisit[];feeFilter:FeeType|"";disabled:boolean;onSaved:()=>void;
+  onEditing:(active:boolean)=>void;onPresent:(entries:{id:string;visit?:GroupVisit}[],studySeconds?:number)=>void}){
   const operation=useOperation();
   const [editor,setEditor]=useState<TimedEdit>(),[inAt,setInAt]=useState(""),[outAt,setOutAt]=useState("");
   const [count,setCount]=useState(""),[deduction,setDeduction]=useState("0"),[reason,setReason]=useState("");
   const [showHistory,setShowHistory]=useState(false);
+  const [search,setSearch]=useState(""),[grade,setGrade]=useState(""),[filter,setFilter]=useState<RegisterFilter>("");
+  const [picked,setPicked]=useState<string[]>([]),[batchTime,setBatchTime]=useState(false),[dayNow,setDayNow]=useState(now);
+  useEffect(()=>{const timer=window.setInterval(()=>setDayNow(now()),10_000);return()=>window.clearInterval(timer);},[]);
   const locked=disabled||operation.busy||operation.unknown;
-  const editing=Boolean(editor)||operation.busy||operation.unknown;
+  const editing=Boolean(editor)||batchTime||operation.busy||operation.unknown;
   useEffect(()=>{onEditing(editing);return()=>onEditing(false);},[editing,onEditing]);
-  const packageStudents=groupByGrade(students.filter(s=>data?.types[s.id]==="package"&&
-    ((s.lifecycleStatus??"active")==="active"||data.visits.some(v=>v.studentId===s.id)))).flatMap(g=>g.students);
   const names=new Map(students.map(s=>[s.id,s.alias]));
-  const sameDay=date===now();
+  const sameDay=date===dayNow;
   const needsReview=data?.reviews??[];
+  const gradeGroups=groupByGrade(students);
+  const byGroup=new Map(groups.map(v=>[v.studentId,v]));
+  const rows=gradeGroups.flatMap(g=>g.students.filter(s=>!grade||g.key===grade)).flatMap(student=>{
+    if(!data)return [];
+    const visits=data.visits.filter(v=>v.studentId===student.id).sort((a,b)=>(a.inAt??0)-(b.inAt??0));
+    const group=byGroup.get(student.id),type=data.types[student.id]??"unknown";
+    const query=search.trim().toLowerCase();
+    if(feeFilter&&type!==feeFilter||query&&!student.alias.toLowerCase().includes(query)||
+      !group&&!visits.length&&!query&&type!=="package"||
+      !group&&!visits.length&&(student.lifecycleStatus??"active")!=="active")return [];
+    const open=visits.find(v=>v.inAt!==null&&v.outAt===null);
+    const review=Boolean(data.contestedStudents?.includes(student.id)||needsReview.some(v=>v.studentId===student.id)||
+      visits.some(v=>v.status==="review"||v.status==="conflict"));
+    const present=visits.length>0||group?.status==="attended";
+    const missing=Boolean(open&&!sameDay||visits.some(v=>v.inAt===null||v.outAt===null&&!sameDay));
+    if(filter==="notHere"&&present||filter==="open"&&(!open||!sameDay)||filter==="left"&&(!visits.some(v=>v.outAt!==null)||open)||
+      filter==="missing"&&!missing||filter==="review"&&!review)return [];
+    return [{student,visits,group,type,open,review,present,missing}];
+  }).sort((a,b)=>Number(b.group?.planState==="expected")-Number(a.group?.planState==="expected"));
+  const selected=rows.filter(row=>picked.includes(row.student.id));
+  const billing=selected.filter(row=>row.type==="package");
+  const cards=selected.filter(row=>row.type!=="package"&&!row.review&&(!row.group||row.group.status==="pending")&&!row.present);
+  const describe=(entries:{student:{alias:string}}[])=>entries.map(row=>row.student.alias).join("、");
+  function clockAction(studentId:string,visit?:BillableVisit):ClockChange{
+    return {kind:visit?"departure":"arrival",requestId:id(),id:visit?.id??id(),expectedRevision:visit?.revision??0,studentId,date};
+  }
+  function clockBatch(changes:ClockChange[]){
+    operation.run(()=>api.attendanceClockBatch(changes),()=>{setPicked([]);setBatchTime(false);onSaved();});
+  }
+  function bulkNow(leaving:boolean){
+    const entries=billing.filter(row=>!row.review&&(leaving?row.open?.kind==="clock":!row.open));
+    if(entries.length!==billing.length||!entries.length||date!==now())return;
+    const at=timeText(Date.now());
+    if(window.confirm(date+" "+at+"，按确认瞬间登记"+(leaving?"离校":"到校")+"："+describe(entries)))
+      clockBatch(entries.map(row=>clockAction(row.student.id,leaving?row.open:undefined)));
+  }
+  function cardPresent(entries:typeof rows,hours?:number){
+    if(!entries.length||date>now())return;
+    if(entries.length>1&&!window.confirm(date+" 确认实际到课："+describe(entries)+(hours===undefined?"":"，实际学习 "+hours+" 小时")))return;
+    onPresent(entries.map(row=>({id:row.student.id,visit:row.group})),hours===undefined?undefined:hours*3600);
+    setPicked([]);
+  }
   function edit(value:TimedEdit){
     setEditor(value);setReason("");operation.message("");
     if(value.kind==="time"){setInAt(timeText(value.visit?.inAt??null));setOutAt(timeText(value.visit?.outAt??null));}
@@ -149,7 +196,7 @@ export function BillingToday({api,students,date,data,disabled,onSaved,onEditing}
     operation.run(()=>api.attendanceClock(change),()=>{setEditor(undefined);onSaved();});
   }
   function quick(studentId:string,visit?:BillableVisit){
-    clock({kind:visit?"departure":"arrival",requestId:id(),id:visit?.id??id(),expectedRevision:visit?.revision??0,studentId,date});
+    clock(clockAction(studentId,visit));
   }
   function save(){
     if(!editor)return;
@@ -173,27 +220,61 @@ export function BillingToday({api,students,date,data,disabled,onSaved,onEditing}
     operation.run(()=>api.feeSave(change),()=>{setEditor(undefined);onSaved();});
   }
   return <section className="course-section group-work" data-profile-switch-draft={editing?"":undefined} aria-label="课包到离校">
-    <header className="course-head"><h2>课包到离校</h2>
+    <header className="course-head"><h2>当天学生</h2>
       <button type="button" className="secondary" aria-pressed={showHistory} onClick={()=>setShowHistory(!showHistory)}>当日记录</button></header>
     <Feedback operation={operation}/>
-    {!data?<p role="status">正在读取课包到课…</p>:!packageStudents.length&&<p className="muted">当前没有需要登记的课包学生。</p>}
-    <div className="course-table"><table><thead><tr><th>学生</th><th>到离校</th><th className="course-num">在校时长</th><th>操作</th></tr></thead><tbody>
-      {packageStudents.map(student=>{
-        const visits=data?.visits.filter(v=>v.studentId===student.id).sort((a,b)=>(a.inAt??0)-(b.inAt??0))??[];
-        const onsite=visits.find(v=>v.inAt!==null&&v.outAt===null);
+    <div className="group-actions">
+      <label>临时学生或姓名<input type="search" value={search} onChange={e=>{setSearch(e.target.value);setPicked([]);}}/></label>
+      <label>年级<select value={grade} onChange={e=>{setGrade(e.target.value);setPicked([]);}}><option value="">全部年级</option>
+        {gradeGroups.map(g=><option key={g.key} value={g.key}>{g.label}</option>)}</select></label>
+      <label>到课状态<select value={filter} onChange={e=>{setFilter(e.target.value as RegisterFilter);setPicked([]);}}>
+        <option value="">全部状态</option><option value="notHere">未到课</option><option value="open">在校中</option>
+        <option value="left">已离校</option><option value="missing">待补录</option><option value="review">待复核</option></select></label>
+    </div>
+    {!data?<p role="status">正在读取到课…</p>:!rows.length&&<p className="muted">当前筛选下没有学生。</p>}
+    {selected.length>0&&<div className="group-actions">
+      <span>已选 {selected.length} 人</span>
+      <button type="button" className="secondary" disabled={locked||editing||!sameDay||!billing.length||billing.some(r=>r.open||r.review)} onClick={()=>bulkNow(false)}>批量到校</button>
+      <button type="button" className="secondary" disabled={locked||editing||!sameDay||!billing.length||billing.some(r=>r.open?.kind!=="clock"||r.review)} onClick={()=>bulkNow(true)}>批量离校</button>
+      <button type="button" className="secondary" disabled={locked||editing||date>dayNow||!billing.length||billing.some(r=>r.open||r.review)} onClick={()=>{setInAt("");setOutAt("");setReason("");setBatchTime(true);}}>批量补录统一时间</button>
+      <button type="button" className="secondary" disabled={locked||editing||!cards.length} onClick={()=>cardPresent(cards)}>批量确认非课包到课</button>
+    </div>}
+    {batchTime&&<fieldset className="course-form" disabled={locked}><legend>{date} · {describe(billing)}</legend>
+      <label>实际到校<input type="time" step="1" value={inAt} onChange={e=>setInAt(e.target.value)}/></label>
+      <label>实际离校<input type="time" step="1" value={outAt} onChange={e=>setOutAt(e.target.value)}/></label>
+      <label>原因<input maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+      <button type="button" className="primary" onClick={()=>{
+        const start=localTime(date,inAt),end=outAt?localTime(date,outAt):null;
+        if(start===null||outAt&&end===null||!reason.trim()||!billing.length){operation.message("请核对名单及实际时刻并填写原因。");return;}
+        if(window.confirm(date+" "+inAt+" 至 "+(outAt||"待补录")+"："+describe(billing)))
+          clockBatch(billing.map(row=>({kind:"correction",id:id(),requestId:id(),studentId:row.student.id,date,expectedRevision:0,inAt:start,outAt:end,reason})));
+      }}>确认实际时刻</button><button type="button" className="secondary" onClick={()=>setBatchTime(false)}>取消</button>
+    </fieldset>}
+    <div className="course-table"><table><thead><tr><th>选择</th><th>学生</th><th>当天记录</th><th className="course-num">全天已知在校</th><th>操作</th></tr></thead><tbody>
+      {rows.map(row=>{
+        const {student,visits,type,group,present,review,missing,open:onsite}=row;
+        const packageType=type==="package";
+        const actual=occupiedMilliseconds(visits.filter(v=>v.status!=="conflict"&&!data?.contestedStudents?.includes(student.id)));
+        const cardAction=!packageType&&!review&&!present&&(!group||group.status==="pending");
         const latest=onsite??visits.at(-1);
         const visible=showHistory?visits:latest?[latest]:[];
-        return <tr key={student.id}><th scope="row">{student.alias}<small>{student.grade}</small></th>
-          <td>{visible.length?visible.map(v=><div key={v.id} className="course-visit">
+        return <tr key={student.id}>
+          <td><input type="checkbox" aria-label={"选中 "+student.alias} checked={picked.includes(student.id)} disabled={locked||editing}
+            onChange={e=>setPicked(e.target.checked?[...picked,student.id]:picked.filter(v=>v!==student.id))}/></td>
+          <th scope="row">{student.alias}<small>{student.grade} · {feeLabels[type]}{group?.planState==="expected"&&" · 预计"}</small></th>
+          <td>{review&&<small>待复核 · 请核对实际考勤或请假、缺勤状态</small>}{visible.length?visible.map(v=><div key={v.id} className="course-visit">
             <span>{timeText(v.inAt)||"—"} 至 {timeText(v.outAt)||"待补录"}</span>
             <small>{sameDay&&v===onsite?"在校 · ":""}{sourceLabel[v.kind]} · {visitLabel[v.status]}</small>
-          </div>):<span className="muted">未到校</span>}</td>
-          <td className="course-num">{visible.length?visible.map(v=><div className="course-visit" key={v.id}>{hoursDisplay(v.onsiteMs)}</div>):"—"}</td>
+          </div>):<span className="muted">{present?"已到课":group?.status==="leave"?"请假":group?.status==="absent"?"缺勤":"未到校"}</span>}
+          {visits.length>1&&!showHistory&&<small>共 {visits.length} 次 · 可查看当日记录</small>}</td>
+          <td className="course-num">{hoursDisplay(actual)}{missing&&<small>待补录</small>}</td>
           <td><div className="course-actions">
-            {sameDay&&(!onsite||onsite.kind==="clock")&&<button type="button" className="secondary" disabled={locked||Boolean(editor)}
+            {packageType&&sameDay&&!review&&(!onsite||onsite.kind==="clock")&&<button type="button" className="secondary" disabled={locked||editing}
               onClick={()=>quick(student.id,onsite)}>{onsite?"登记离校":"登记到校"}</button>}
-            <button type="button" className="secondary" disabled={locked||Boolean(editor)}
-              onClick={()=>edit({kind:"time",studentId:student.id})}>补录</button>
+            {packageType&&date<=dayNow&&<button type="button" className="secondary" disabled={locked||editing}
+              onClick={()=>edit({kind:"time",studentId:student.id})}>补录</button>}
+            {cardAction&&<button type="button" className="secondary" disabled={locked||editing||date>dayNow}
+              onClick={()=>cardPresent([row])}>确认到课</button>}
           </div>{visible.map(v=><div className="course-actions" key={v.id}>
             {v.kind==="clock"&&<button type="button" className="secondary" disabled={locked||Boolean(editor)}
               onClick={()=>edit({kind:"time",studentId:student.id,visit:v})}>更正时间</button>}
@@ -208,7 +289,7 @@ export function BillingToday({api,students,date,data,disabled,onSaved,onEditing}
       {data?.clockHistory?.map(row=><li key={row.id+"/"+row.revision}>{names.get(row.studentId)} · 第 {row.revision} 版 ·
         {" "+timeText(row.inAt)+" 至 "+(timeText(row.outAt)||"待补录")}{row.cancelled&&" · 已撤销"}{row.reason&&" · "+row.reason}</li>)}
     </ul></details>}
-    {needsReview.map(entry=><div key={entry.id} className="course-actions"><span>{names.get(entry.studentId)} · 考勤来源变化 · 原确认课消 {hoursDisplay(entry.quantityMs)}</span>
+    {needsReview.map(entry=><div key={entry.id} className="course-actions"><span>{names.get(entry.studentId)} · 考勤或收费口径待核对 · 原确认课消 {hoursDisplay(entry.quantityMs)}</span>
       <button type="button" className="secondary" disabled={locked||Boolean(editor)} onClick={()=>edit({kind:"reverse",entry})}>核对并撤销原课消</button></div>)}
     {editor&&<fieldset className="course-form" disabled={locked}><legend>{editor.kind==="time"?"到离校时间":editor.kind==="charge"?"确认课包课消":"撤销原课消"}</legend>
       {editor.kind==="time"&&<><label>到校<input type="time" step="1" value={inAt} onChange={e=>setInAt(e.target.value)}/></label>

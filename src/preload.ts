@@ -88,6 +88,7 @@ const api: WorkspaceApi = {
   feeDay:date=>ipcRenderer.invoke("course-hours:day",date),
   feeSave:input=>ipcRenderer.invoke("course-hours:fee-save",input),
   attendanceClock:input=>ipcRenderer.invoke("course-hours:clock",input),
+  attendanceClockBatch:input=>ipcRenderer.invoke("course-hours:clock-batch",input),
   feeWorkbook:()=>ipcRenderer.invoke("course-hours:workbook"),
   feeImport:(token,choices)=>ipcRenderer.invoke("course-hours:import",token,choices),
   courseHours:input=>ipcRenderer.invoke("course-hours:summary",input),

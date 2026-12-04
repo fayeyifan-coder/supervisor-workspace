@@ -157,10 +157,11 @@ export function readFeeDay(m1:DatabaseSync,ops:DatabaseSync,rawDate:unknown,stud
   const ids=new Set([...studentIds,...normalized.map(v=>v.studentId)]);
   for(const id of ids){
     const term=terms(m1,id),data=entries(m1,id);
-    types[id]=termAt(term,on)?.type??"unknown";
+    const effectiveTerm=termAt(term,on);
+    types[id]=effectiveTerm?.type??"unknown";
     const charges=currentCharges(data);
     balances.set(id,{cutoff:openingAt(data,today)?.date??null,charges});
-    for(const item of charges)if(item.date===on&&!normalized.some(v=>v.studentId===id&&sameSource(item.basis,v)&&v.certain))
+    for(const item of charges)if(item.date===on&&(effectiveTerm?.type!=="package"||!normalized.some(v=>v.studentId===id&&sameSource(item.basis,v)&&v.certain)))
       reviews.set(item.id,item);
   }
   const visits=normalized.map((v):BillableVisit=>{
@@ -189,7 +190,9 @@ export function readFeeDay(m1:DatabaseSync,ops:DatabaseSync,rawDate:unknown,stud
     return {kind:v.kind,id:v.id,studentId:v.studentId,date:on,revision:v.revision,inAt:v.inAt,outAt:v.outAt,onsiteMs,
       studySeconds:v.studySeconds,status,entry};
   });
-  return {types,visits,reviews:[...reviews.values()]};
+  return {types,visits,reviews:[...reviews.values()],contestedStudents:[...new Set([
+    ...(facts.statusConflicts??[]),...(facts.timedConflicts??[]),...facts.conflicts,
+  ].map(row=>row.studentId))]};
 }
 function insertEntry(db:DatabaseSync,entry:HourEntry,digest:string){
   db.prepare("INSERT INTO course_hour_entries VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(entry.id,digest,entry.studentId,entry.kind,
@@ -310,12 +313,18 @@ export function summarizeCourseHours(m1:DatabaseSync,ops:DatabaseSync,students:S
   },blankTotals()));
   return {periods,rows,totals};
 }
-export function confirmedCourseHours(m1:DatabaseSync,rawDate:unknown){
+export function confirmedCourseHours(m1:DatabaseSync,rawDate:unknown,ops?:DatabaseSync){
   const date=hasDate(rawDate),from=date.slice(0,7)+"-01",to=shiftDate(shiftDate(from,32).slice(0,7)+"-01",-1);
   const rows=m1.prepare("SELECT "+entriesSql+" FROM course_hour_entries WHERE entry_on BETWEEN ? AND ?").all(from,to).map(parseEntry);
   const live=currentCharges(rows);
-  return {dayMs:live.filter(e=>e.date===date).reduce((sum,e)=>sum+e.quantityMs,0),
-    monthMs:live.reduce((sum,e)=>sum+e.quantityMs,0),dayCount:live.filter(e=>e.date===date).length,monthCount:live.length};
+  const posted=live.filter(e=>e.date===date);
+  const totals={dayMs:posted.reduce((sum,e)=>sum+e.quantityMs,0),
+    monthMs:live.reduce((sum,e)=>sum+e.quantityMs,0),dayCount:posted.length,monthCount:live.length};
+  if(!ops)return totals;
+  const dates=new Set(live.map(e=>e.date));
+  const review=[...dates].flatMap(on=>readFeeDay(m1,ops,on,live.filter(e=>e.date===on).map(e=>e.studentId)).reviews
+    .filter(e=>e.date===on));
+  return {...totals,dayReviewCount:review.filter(e=>e.date===date).length,monthReviewCount:review.length};
 }
 
 function imported(source:FeeSource|null){

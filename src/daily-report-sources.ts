@@ -2,7 +2,7 @@ import type {DatabaseSync} from "node:sqlite";
 import type {Student} from "./contracts";
 import type {GroupFacts,GroupView} from "./group-attendance";
 import {readWeekFacts} from "./learning-week-review";
-import {shanghaiMinute,shanghaiParts,shiftDate,weekday} from "./schedule-calendar";
+import {attendanceHalfDays,shanghaiMinute,shanghaiParts,shiftDate,weekday} from "./schedule-calendar";
 import type {OfficeArchiveView} from "./teaching-office-model";
 import type {ReportCandidate,ReportFacts,ReportRef,ReportStatistics} from "./daily-report-model";
 
@@ -11,19 +11,22 @@ const numberText=(n:number|null)=>n===null?"":String(n);
 export function reportAttendance(date:string,view:GroupView,actual:GroupFacts):ReportStatistics{
   const weekend=[0,6].includes(weekday(date));
   const rows=view.visits.filter(row=>row.date===date&&row.slot!=="day"&&(row.planState==="expected"||row.status!=="pending"));
-  const conflicts=view.conflicts.filter(row=>row.date===date&&!row.choice);
+  const conflicts=actual.conflicts.filter(row=>row.date===date);
+  const timed=(actual.timedConflicts??[]).some(row=>row.date===date);
+  const contested=(actual.statusConflicts??[]).filter(row=>row.date===date);
   const expected=rows.filter(row=>row.planState==="expected");
-  const attended=rows.filter(row=>row.status==="attended");
+  const attended=actual.visits.filter(row=>row.date===date).flatMap(row=>
+    attendanceHalfDays(date,row.slot,row.checkIn,row.checkOut).map(slot=>({row,slot})));
   const stats=(slot:"am"|"pm"|"day")=>{
     const scoped=rows.filter(row=>slot==="day"||row.slot===slot);
     const plans=expected.filter(row=>slot==="day"||row.slot===slot);
-    const arrivals=attended.filter(row=>slot==="day"||row.slot===slot);
+    const arrivals=attended.filter(v=>slot==="day"||v.slot===slot);
     const n=view.enabled||plans.length?new Set(plans.map(row=>row.studentId)).size:null;
-    const a=arrivals.length?new Set(arrivals.map(row=>row.studentId)).size:
-      scoped.length&&scoped.every(row=>row.status!=="pending")?0:null;
-    const extra=arrivals.some(row=>!plans.some(plan=>plan.studentId===row.studentId&&plan.slot===row.slot));
-    const markedForReview=(n!==null&&a!==null&&a>n)||(extra&&a!==null&&n===null)||
-      conflicts.some(row=>slot==="day"||row.slot===slot);
+    const a=arrivals.length?new Set(arrivals.map(v=>v.row.studentId)).size:
+      scoped.length&&scoped.every(row=>row.status!=="pending")&&!timed&&!conflicts.some(row=>slot==="day"||row.slot===slot)?0:null;
+    const extra=arrivals.some(v=>!plans.some(plan=>plan.studentId===v.row.studentId&&(slot==="day"||plan.slot===v.slot)));
+    const markedForReview=(n!==null&&a!==null&&a>n)||(extra&&a!==null&&n===null)||timed||
+      conflicts.some(row=>slot==="day"||row.slot===slot)||contested.some(row=>slot==="day"||row.slot===slot);
     return {expected:numberText(n),actual:numberText(a),rate:markedForReview?"":rate(a,n),markedForReview};
   };
   const {markedForReview:am,...amValues}=stats("am");
@@ -32,16 +35,17 @@ export function reportAttendance(date:string,view:GroupView,actual:GroupFacts):R
   const empty={expected:"",actual:"",rate:""};
   const notes:string[]=[];
   if(weekend){
-    notes.push("仅使用半日分组记录。全天按学生去重，半日人次按上午和下午分别计。");
-    if(expected.some(row=>row.status==="pending"))notes.push("预计名单仍有待确认项，实际数只反映当前已登记结果。");
-    if(attended.some(row=>!expected.some(plan=>plan.studentId===row.studentId&&plan.slot===row.slot)))
+    notes.push("按已确认的分组与实际到课记录统计。全天按学生去重，上午和下午各自计一次。");
+    if(expected.some(row=>row.status==="pending"&&!attended.some(v=>v.slot===row.slot&&v.row.studentId===row.studentId)))
+      notes.push("预计名单仍有待确认项，实际数只反映当前已登记结果。");
+    if(attended.some(v=>!expected.some(plan=>plan.studentId===v.row.studentId&&plan.slot===v.slot)))
       notes.push("存在临时到访。实际人数超出应出勤时，出勤率留空，须人工核对。");
-    if(actual.visits.some(row=>row.source==="precise"))notes.push("独立精确到课记录可在事实列表查看，未计入半日统计建议。");
-    if(conflicts.length)notes.push("存在未核对的精确与分组记录，须人工确定出勤统计。");
+    if(conflicts.length||timed||contested.length)notes.push("存在待核对的实际到课或状态，须人工确定出勤统计。");
   }
+  const refs=new Map([...rows,...attended.map(v=>v.row)].map(row=>[row.id,{kind:"attendance" as const,id:row.id,revision:String(row.revision),studentIds:[row.studentId]}]));
+  const halfDays=new Set(attended.map(v=>v.row.studentId+"/"+v.slot));
   return {values:weekend?{am:amValues,pm:pmValues,day:dayValues}:{am:empty,pm:{...empty},day:{...empty}},
-    refs:weekend?rows.map(row=>({kind:"attendance",id:row.id,revision:String(row.revision),studentIds:[row.studentId]})):[],
-    halfDayVisits:weekend&&attended.length?attended.length:null,notes,needsReview:weekend&&(am||pm||day)};
+    refs:weekend?[...refs.values()]:[],halfDayVisits:weekend&&halfDays.size?halfDays.size:null,notes,needsReview:weekend&&(am||pm||day)};
 }
 
 const officeNames={progress:"个人学习进度表",parent:"家校沟通表",weekly:"多人复盘表",plan:"学习规划文档",signin:"签到表"} as const;
@@ -110,7 +114,7 @@ export function readReportFacts(stores:{m1:DatabaseSync;ops:DatabaseSync;work:Da
   if(!office)warnings.push("教学办公归档本次无法读取，可从原入口核对。");
   else if(office.entries.some(row=>row.integrity!=="ok"&&Date.parse(row.record.createdAt)>=begin&&Date.parse(row.record.createdAt)<end))
     warnings.push("有本日教学办公归档未通过文件核对，未加入候选。");
-  if(attendance.conflicts.length)warnings.push("有实际到课待核对，暂未列入已确认的到课候选。");
+  if(attendance.conflicts.length||attendance.timedConflicts?.length||attendance.statusConflicts?.length)warnings.push("有实际到课待核对，暂未列入已确认的到课候选。");
   return {activeStudents:students.filter(student=>!student.lifecycleStatus||student.lifecycleStatus==="active").length,
     statistics:reportAttendance(date,view,attendance),candidates,warnings};
 }

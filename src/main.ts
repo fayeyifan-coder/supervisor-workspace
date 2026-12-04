@@ -916,6 +916,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     return {...day,clockHistory:readClockHistory(connection,date as string)};
   }));
   handle(channels.attendanceClock,(event,raw:unknown)=>protect(event,async()=>feeWriteStores().ops.saveAttendanceClock(raw)));
+  handle(channels.attendanceClockBatch,(event,raw:unknown)=>protect(event,async()=>feeWriteStores().ops.saveAttendanceClocks(raw)));
   handle(channels.feeSave,(event,raw:unknown)=>protect(event,async()=>{
     const {store,ops}=feeWriteStores();
     return store.saveFeeChanges(ops.protectionConnection(),[{change:raw,source:null}])[0];
@@ -971,7 +972,7 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   handle(channels.reportDay,(event,date:unknown)=>invoke(event,()=>{
     const connection=reportStore().protectionConnection(),result=readReportDay(connection,date);
     return m1Version>=20?{...result,shift:personalShiftFor(connection,date as string).shift,
-      ...(m1Version>=21?{courseHours:confirmedCourseHours(connection,date)}:{})}:result;
+      ...(m1Version>=21?{courseHours:confirmedCourseHours(connection,date,operations?.protectionConnection())}:{})}:result;
   }));
   handle(channels.reportList,(event,from:unknown,to:unknown)=>invoke(event,()=>listReportDays(reportStore().protectionConnection(),from,to)));
   handle(channels.reportRecent,(event,date:unknown,type:unknown)=>invoke(event,()=>lastReportOfType(reportStore().protectionConnection(),date,type)));

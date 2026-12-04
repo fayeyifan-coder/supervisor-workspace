@@ -31,6 +31,7 @@ export type PersonalChange=
   | {kind:"week";requestId:string;expectedRevision:number;shifts:PersonalShift[];weekendPunches:boolean}
   | {kind:"override";requestId:string;expectedRevision:number;date:string;shift:PersonalShift|null}
   | {kind:"punch";requestId:string;expectedRevision:number;date:string;key:PunchKey;mode:PunchMode;plannedAt:number;actualTime?:string};
+export type PersonalWorkRequest=PersonalChange|{kind:"punchBatch";punches:Extract<PersonalChange,{kind:"punch"}>[]};
 export const isPersonalShift=(value:unknown):value is PersonalShift=>typeof value==="string"&&Object.hasOwn(personalShiftLabels,value);
 export const isPersonalDate=(value:unknown):value is string=>shanghaiMinute(value,"00:00")!==null;
 export function plannedPunchTime(date:string,shift:PersonalShift,weekendPunches:boolean,key:PunchKey):number|null{

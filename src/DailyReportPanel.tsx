@@ -44,7 +44,8 @@ export function DailyReportPanel({api,students,visible,personalEnabled=false}:{a
   const latest=value?.history[0];
   const body=editor?(editor.manualBody??renderReportBody(date,editor.draft)):(latest?.body??"");
   const course=value?.courseHours;
-  const courseLine=course?"课包已确认课消："+hoursDisplay(course.dayMs)+"（当日） · "+hoursDisplay(course.monthMs)+"（当月）":"";
+  const courseLine=course?"课包已确认课消："+hoursDisplay(course.dayMs)+"（当日） · "+hoursDisplay(course.monthMs)+"（当月）"+
+    (course.monthReviewCount?"，含待复核 "+(course.dayReviewCount??0)+" 笔（当日）／"+course.monthReviewCount+" 笔（当月）":""):"";
   const canEdit=Boolean(value&&editor);
   const locked=Boolean(pending||saving);
   const reviewItems=editor?.draft.slots.flatMap(slot=>slot.items).filter(item=>item.state==="review").length??0;

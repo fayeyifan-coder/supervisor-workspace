@@ -162,6 +162,33 @@ module.exports=async function({main,ui,api,ok,wait,click,select,profileShot,E,ou
  assert.equal((await result("feeView",a.id)).remainingMs,29700000);
  assert.equal((await result("reportDay",yesterday)).courseHours.dayMs,6300000);
  assert.equal((await result("prepareBusinessExport",{includeSourceText:false})).tables.length,55);
+ await ui("window.confirm=()=>true;true");
+ const c=await newStudent("合成批量丙","六年级");
+ const activatePackage={kind:"term",type:"package",requestId:randomUUID(),expectedRevision:0,
+   studentId:c.id,effectiveOn:cutoff,expiresOn:null,note:"合成验收",opening:{date:cutoff,quantityMs:360000000}};
+ await result("feeSave",activatePackage);
+ await reopen();
+ await ui("window.confirm=()=>true;true");
+ await go("今日到课");
+ await wait(()=>ui('Boolean(document.querySelector("[aria-label=\\"选中 合成批量丙\\"]"))'),"unified register");
+ const selectClockStudents=()=>ui('["合成课包甲","合成批量丙"].forEach(name=>document.querySelector("input[aria-label=\\"选中 "+name+"\\"]").click());true');
+ await selectClockStudents();
+ await click("批量到校",clockTab+" button");
+ await wait(async()=>(await result("feeDay",today)).visits.filter(v=>[a.id,c.id].includes(v.studentId)&&v.outAt===null).length===2,"two arrived");
+ await wait(()=>ui('Boolean(document.querySelector("[aria-label=\\"选中 合成批量丙\\"]"))'),"reloaded clock rows");
+ await selectClockStudents();
+ await click("批量离校",clockTab+" button");
+ await wait(async()=>(await result("feeDay",today)).visits.filter(v=>[a.id,c.id].includes(v.studentId)&&v.outAt===null).length===0,"two departed");
+ await go("督学工作流 SOP");
+ const historical="2026-11-24";
+ await set('[aria-label="定位机构周"]',historical);
+ await wait(()=>ui('Array.from(document.querySelectorAll(".personal-work button")).some(b=>b.textContent==="补记当天"&&!b.disabled)'),"daily punch editor");
+ await click("补记当天",".personal-work button");
+ await click("按计划时刻填充空白草稿",".personal-work button");
+ assert.equal((await result("personalDay",historical)).slots.every(slot=>!slot.history.length),true);
+ await click("保存补记",".personal-work button");
+ await wait(async()=>(await result("personalDay",historical)).slots.filter(slot=>slot.history[0]?.mode==="backfill").length===4,"four actual punch backfills");
+ await profileShot("attendance-and-personal-batch.png");
  return {schema:21,quickClock:true,correction:true,chargeReceipt:true,localImport:true,summaryXlsx:true,
-  replacementDebitProtection:true,crossDateReview:true,separateReportNote:true,independentRestoration:true,exportTables:55};
+  replacementDebitProtection:true,crossDateReview:true,batchClocks:true,batchPersonalPunches:true,separateReportNote:true,independentRestoration:true,exportTables:55};
 };

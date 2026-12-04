@@ -101,3 +101,17 @@ export function weekRange(monday: unknown): { startAt: number; endAt: number } |
   const endAt = shanghaiMinute(shiftDate(monday, 7), "00:00");
   return endAt === null ? null : { startAt, endAt };
 }
+
+export function attendanceHalfDays(date:string,slot:"day"|"am"|"pm",start:number|null,end:number|null):("am"|"pm")[]{
+  if(start===null)return slot==="day"?[]:[slot];
+  const noon=shanghaiMinute(date,"12:00")!;
+  if(start>=noon)return ["pm"];
+  return end!==null&&end>noon?["am","pm"]:["am"];
+}
+export function occupiedMilliseconds(intervals:readonly {inAt:number|null;outAt:number|null}[]):number|null{
+  const complete=intervals.flatMap(({inAt,outAt})=>inAt!==null&&outAt!==null&&inAt<=outAt?[[inAt,outAt]]:[]).sort(([a],[b])=>a-b);
+  if(!complete.length)return null;
+  let total=0,end=-Infinity;
+  for(const [from,to] of complete){total+=Math.max(0,to-Math.max(from,end));end=Math.max(end,to);}
+  return total;
+}

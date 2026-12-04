@@ -23,7 +23,7 @@ export const channels = {
   reportStudentReferences:"report:student-references", reportSave:"report:save", reportCopy:"report:copy",
   reportReferenceList:"report:reference-list",reportReferenceRead:"report:reference-read",
   personalDay:"personal-work:day",personalChange:"personal-work:change",
-  feeView:"course-hours:fee-view",feeDay:"course-hours:day",feeSave:"course-hours:fee-save",attendanceClock:"course-hours:clock",
+  feeView:"course-hours:fee-view",feeDay:"course-hours:day",feeSave:"course-hours:fee-save",attendanceClock:"course-hours:clock",attendanceClockBatch:"course-hours:clock-batch",
   feeWorkbook:"course-hours:workbook",feeImport:"course-hours:import",courseHours:"course-hours:summary",courseHoursOutput:"course-hours:output",
   prepareOffice: "b6:prepare-office", generateOffice: "b6:generate-office", openOffice: "b6:open-office",
   studentRecordVersion: "mvp:student-record-version",
@@ -304,11 +304,12 @@ export interface WorkspaceApi {
   reportReferenceList(from:string,to:string):Promise<Result<Omit<import("./daily-report-model").ReportReference,"body">[]>>;
   reportReferenceRead(id:string):Promise<Result<import("./daily-report-model").ReportReference>>;
   personalDay(date:string):Promise<Result<import("./personal-work-model").PersonalDay>>;
-  personalChange(input:import("./personal-work-model").PersonalChange):Promise<Result<null>>;
+  personalChange(input:import("./personal-work-model").PersonalWorkRequest):Promise<Result<null>>;
   feeView(studentId:string):Promise<Result<FeeView>>;
   feeDay(date:string):Promise<Result<FeeDay>>;
   feeSave(input:FeeChange):Promise<Result<FeeView>>;
   attendanceClock(input:ClockChange):Promise<Result<ClockVisit>>;
+  attendanceClockBatch(input:ClockChange[]):Promise<Result<ClockVisit[]>>;
   feeWorkbook():Promise<Result<FeeImportPreview|null>>;
   feeImport(token:string,choices:FeeImportChoice[]):Promise<Result<number>>;
   courseHours(input:{periods:CoursePeriod[];studentId?:string}):Promise<Result<HourSummary>>;

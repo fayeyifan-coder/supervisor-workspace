@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Student } from "./contracts";
 import { fixedGroups, groupDate, validGroupSlot, type FixedGroup } from "./attendance-group-schema";
-import { mondayOf, shanghaiMinute, shanghaiParts, shiftDate, weekday } from "./schedule-calendar";
+import { attendanceHalfDays, occupiedMilliseconds, mondayOf, shanghaiMinute, shanghaiParts, shiftDate, weekday } from "./schedule-calendar";
 import { WorkspaceFault } from "./workspace-fault";
 import type { GroupReceiptStatus } from "./group-attendance-journal";
 import { clockAvailable, readClockVisits } from "./attendance-clock";
@@ -25,6 +25,9 @@ export interface GroupFacts {
   visits:{id:string;studentId:string;date:string;slot:GroupSlot;source:"precise"|"group";checkIn:number|null;checkOut:number|null;studySeconds:number|null;revision:number;
     attendanceKind?:AttendanceKind; relatedGroups?:string[]}[];
   conflicts:GroupConflict[];
+  timedConflicts?:{studentId:string;date:string;clockId:string;preciseId:string}[];
+  statusConflicts?:{studentId:string;date:string;slot:GroupSlot;groupId:string;status:"leave"|"absent"}[];
+  timedVisits?:number; halfDayVisits?:number; onsiteMs?:number|null;
   students:number;days:number;count:number;known:number;missing:number;studySeconds:number|null;leave:number;absent:number;
 }
 export interface GroupView {
@@ -106,6 +109,8 @@ function matchConflicts(db:DatabaseSync,groups:GroupVisit[],exact:Exact[],phase:
       if(g.studentId!==p.studentId||g.date!==on||
          (phase==="actual"?g.status!=="attended":g.planState!=="expected"||g.status==="leave")||
          !relevantSlot(start,end,on,g.slot))continue;
+      if(phase==="actual"&&end!==null&&g.checkInAt!==null&&g.checkOutAt!==null&&
+        Math.max(start,g.checkInAt)>=Math.min(end,g.checkOutAt))continue;
       const d=decisions.get(p.id+"/"+g.id);
       const choice=d&&d.preciseRevision===p.revision&&d.visitRevision===g.revision?d.choice:undefined;
       result.push({studentId:g.studentId,date:on,phase,preciseId:p.id,visitId:g.id,preciseRevision:p.revision,
@@ -120,12 +125,14 @@ export function confirmedGroupFacts(db:DatabaseSync,from:string,to:string,studen
   const e=exactPlans(db,from,to,"actual").filter(v=>!studentId||v.studentId===studentId);
   const conflicts=matchConflicts(db,g,e,"actual",from,to);
   const pending=new Set(conflicts.filter(row=>!row.choice).flatMap(row=>[row.preciseId,row.visitId]));
+  const timedConflicts:NonNullable<GroupFacts["timedConflicts"]>=[];
   for(const clock of e.filter(item=>item.clock)){
     const date=shanghaiParts(clock.checkIn!).date;
     for(const precise of e.filter(item=>!item.clock&&item.studentId===clock.studentId)){
       if(shanghaiParts(precise.checkIn!).date!==date)continue;
       if(Math.max(clock.checkIn!,precise.checkIn!)<Math.min(clock.checkOut??Infinity,precise.checkOut??Infinity)){
         pending.add(clock.id);pending.add(precise.id);
+        timedConflicts.push({studentId:clock.studentId,date,clockId:clock.id,preciseId:precise.id});
       }
     }
   }
@@ -159,10 +166,29 @@ export function confirmedGroupFacts(db:DatabaseSync,from:string,to:string,studen
     }
   }
   const known=visits.filter(v=>v.studySeconds!==null);
-  return {visits,conflicts:conflicts.filter(row=>!row.choice),students:new Set(visits.map(v=>v.studentId)).size,
+  const statusConflicts:NonNullable<GroupFacts["statusConflicts"]>=[];
+  for(const row of g){
+    if(row.status!=="leave"&&row.status!=="absent")continue;
+    if(e.some(p=>p.studentId===row.studentId&&shanghaiParts(p.checkIn!).date===row.date&&
+      (row.slot==="day"||attendanceHalfDays(row.date,"day",p.checkIn,p.checkOut).includes(row.slot))))
+      statusConflicts.push({studentId:row.studentId,date:row.date,slot:row.slot,groupId:row.id,status:row.status});
+  }
+  const contested=new Set(statusConflicts.map(row=>row.groupId));
+  const halfDayVisits=new Set<string>();
+  const days=new Map<string,{inAt:number|null;outAt:number|null}[]>();
+  for(const v of visits){
+    const key=v.studentId+"/"+v.date;
+    for(const half of attendanceHalfDays(v.date,v.slot,v.checkIn,v.checkOut))halfDayVisits.add(key+"/"+half);
+    const ranges=days.get(key)??[];
+    ranges.push({inAt:v.checkIn,outAt:v.checkOut});days.set(key,ranges);
+  }
+  const elapsed=[...days.values()].map(occupiedMilliseconds).filter(n=>n!==null);
+  return {visits,conflicts:conflicts.filter(row=>!row.choice),timedConflicts,statusConflicts,
+    timedVisits:visits.filter(row=>row.checkIn!==null).length,halfDayVisits:halfDayVisits.size,
+    onsiteMs:elapsed.length?elapsed.reduce((a,b)=>a+b,0):null,students:new Set(visits.map(v=>v.studentId)).size,
     days:new Set(visits.map(v=>v.studentId+"/"+v.date)).size,count:visits.length,known:known.length,missing:visits.length-known.length,
     studySeconds:known.length?known.reduce((n,v)=>n+v.studySeconds!,0):null,
-    leave:g.filter(v=>v.status==="leave").length,absent:g.filter(v=>v.status==="absent").length};
+    leave:g.filter(v=>v.status==="leave"&&!contested.has(v.id)).length,absent:g.filter(v=>v.status==="absent"&&!contested.has(v.id)).length};
 }
 export class GroupAttendance {
   constructor(private readonly db:DatabaseSync,private readonly students:()=>Student[],

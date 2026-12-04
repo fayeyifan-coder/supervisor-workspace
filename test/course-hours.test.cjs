@@ -321,3 +321,151 @@ test("v20 independent restore retains all 52 tables and v21 protects all new row
  assert.deepEqual(data.tables.filter(row=>["student_fee_terms","course_hour_entries","attendance_clock_events"].includes(row.table))
   .map(row=>row.exportedRows),[2,2,1]);
 });
+
+test("v0.7.3: historical reclassification keeps the charge but puts it in review",t=>{
+ const {f,a,db,ops,fee,clock,record}=sandbox(t);
+ fee(a,"package",{date:cutoff,quantityMs:100*hour});
+ const visit=clock(a,{inAt:shanghaiMinute(day,"09:00"),outAt:shanghaiMinute(day,"13:00")});
+ const charged=record(visit);
+ assert.equal(charged.remainingMs,96*hour);
+ fee(a,"annual");
+ assert.equal(readFeeView(db,a.id).remainingMs,96*hour);
+ const charge=charged.entries.find(e=>e.kind==="charge");
+ assert.deepEqual(readFeeDay(db,ops,day,[a.id]).reviews.map(e=>e.id),[charge.id]);
+ const totals=summarizeCourseHours(db,ops,f.m1.students(),{periods:[{label:"复核",from:day,to:day}]}).totals[0];
+ assert.deepEqual([totals.confirmedMs,totals.reviewCount,totals.reviewMs],[4*hour,1,4*hour]);
+});
+test("v0.7.3: independent continuous weekend visit is counted once daily and once each half",t=>{
+ const {f,a,clock}=sandbox(t),saturday="2027-02-06";
+ t.mock.method(Date,"now",()=>shanghaiMinute(saturday,"19:30"));
+ clock(a,{date:saturday,inAt:shanghaiMinute(saturday,"10:00"),outAt:shanghaiMinute(saturday,"15:00")});
+ const group=f.operations.groupedAttendance();
+ const stats=group.stats(saturday,saturday);
+ assert.equal(stats.count,1);
+ const report=require("../build/daily-report-sources.js").reportAttendance(saturday,group.view(mondayOf(saturday)),stats);
+ assert.deepEqual([report.values.am.actual,report.values.pm.actual,report.values.day.actual,report.halfDayVisits],["1","1","1",2]);
+});
+test("v0.7.3: overlapping clock and precise clocks are visible even if excluded from totals",t=>{
+ const {f,a,clock}=sandbox(t);
+ t.mock.method(Date,"now",()=>shanghaiMinute(cutoff,"19:00"));
+ const p=precisePlan(f,a.id,day,"09:00","11:00");
+ t.mock.method(Date,"now",()=>now);
+ const c=clock(a,{inAt:shanghaiMinute(day,"09:00"),outAt:shanghaiMinute(day,"11:00")});
+ const x=completePrecise(f,p,day,"09:00","11:00");
+ const stats=f.operations.groupedAttendance().stats(day,day);
+ assert.equal(stats.count,0);
+ assert.deepEqual(stats.timedConflicts.map(v=>[v.clockId,v.preciseId]),[[c.id,x.id]]);
+});
+
+const exactTime=hm=>shanghaiMinute(day,hm);
+for(const scenario of [
+ {label:"四小时",blocks:[["08:00","12:00",0]],remaining:96},
+ {label:"三小时四十五分",blocks:[["08:00","11:45",0]],remaining:96.25},
+ {label:"同日独立三小时及四小时",blocks:[["08:00","11:00",0],["13:00","17:00",0]],remaining:93},
+ {label:"排除休息三十分钟",blocks:[["08:00","12:00",30]],remaining:96.5},
+ {label:"续包后扣除",blocks:[["08:00","12:00",0]],credit:20,remaining:116},
+ {label:"撤销课消",blocks:[["08:00","12:00",0]],reverse:true,remaining:100},
+ {label:"更正四小时为三小时",blocks:[["08:00","12:00",0]],correction:true,remaining:97}
+]){
+ test("v0.7.3 100-hour matrix: "+scenario.label,t=>{
+  const {a,db,ops,fee,clock,record,save}=sandbox(t);
+  fee(a,"package",{date:cutoff,quantityMs:360000000});
+  if(scenario.credit)save({kind:"credit",requestId:randomUUID(),studentId:a.id,date:day,quantityMs:72000000,reason:"合成续包"});
+  for(const [start,end,minutes] of scenario.blocks){
+   const v=clock(a,{inAt:exactTime(start),outAt:exactTime(end)});
+   if(!scenario.credit&&start==="08:00")assert.equal(readFeeView(db,a.id).remainingMs,360000000);
+   const count=(v.outAt-v.inAt)-minutes*60000, requestId=randomUUID();
+   const view=record(v,{requestId,quantityMs:count,nonBillableMs:minutes*60000,reason:minutes?"合成休息":""});
+   assert.equal(record(v,{requestId,quantityMs:count,nonBillableMs:minutes*60000,reason:minutes?"合成休息":""}).remainingMs,view.remainingMs);
+   if(scenario.reverse||scenario.correction){
+    save({kind:"reverse",requestId:randomUUID(),studentId:a.id,entryId:requestId,reason:"合成核对"});
+    if(scenario.correction)record(clock(a,{id:v.id,expectedRevision:v.revision,inAt:v.inAt,outAt:exactTime("11:00")}));
+   }
+  }
+  assert.equal(readFeeView(db,a.id).remainingMs,scenario.remaining*3600000);
+  verifyFeeRecords(db,ops);
+ });
+}
+
+test("v0.7.3: cutoff, unknown departure, card conversion and later re-opening",t=>{
+ const {a,b,db,ops,fee,clock,record,save}=sandbox(t);
+ fee(a,"package",{date:cutoff,quantityMs:360000000});
+ const old=clock(a,{date:cutoff,inAt:shanghaiMinute(cutoff,"08:00"),outAt:shanghaiMinute(cutoff,"12:00")});
+ assert.throws(()=>record(old),{code:"invalid"});
+ const open=clock(a,{outAt:null});
+ assert.throws(()=>record(open,{quantityMs:3600000}),{code:"conflict"});
+ assert.equal(readFeeView(db,a.id).remainingMs,360000000);
+ fee(b,"monthly");
+ const fixed=clock(b);
+ assert.throws(()=>record(fixed),{code:"invalid"});
+ fee(b,"package",{date:day,quantityMs:360000000});
+ assert.throws(()=>record(fixed),{code:"invalid"});
+ const timed=clock(a,{id:open.id,expectedRevision:1,inAt:exactTime("09:00"),outAt:exactTime("13:00")});
+ const charged=record(timed);
+ fee(a,"package",{date:day,quantityMs:345600000});
+ save({kind:"reverse",requestId:randomUUID(),studentId:a.id,entryId:charged.entries.find(r=>r.kind==="charge").id,reason:"截止日前历史撤销"});
+ assert.equal(readFeeView(db,a.id).remainingMs,345600000);
+ assert.equal(confirmedCourseHours(db,day,ops).dayCount,0);
+});
+
+test("v0.7.3: atomic clock batch uses one actual timestamp and rolls back a rejected member",t=>{
+ const {f,a,b,ops,clock}=sandbox(t);
+ const {readClockVisits}=require("../build/attendance-clock.js");
+ const command=s=>({kind:"arrival",requestId:randomUUID(),studentId:s.id,date:day,id:randomUUID(),expectedRevision:0});
+ const aa=command(a),bb=command(b);
+ const prior=clock(b,{outAt:null});
+ assert.throws(()=>f.operations.saveAttendanceClocks([aa,bb]),{code:"conflict"});
+ assert.deepEqual(readClockVisits(ops,day,day).map(v=>v.id),[prior.id]);
+ f.operations.saveAttendanceClock({kind:"cancel",requestId:randomUUID(),studentId:b.id,date:day,id:prior.id,expectedRevision:1,reason:"合成清理"});
+ const result=f.operations.saveAttendanceClocks([aa,bb]);
+ assert.deepEqual(result.map(v=>v.inAt),[now,now]);
+ assert.deepEqual(f.operations.saveAttendanceClocks([aa,bb]),result);
+});
+
+test("v0.7.3: personal backfill across days is atomic and preserves original request receipts",t=>{
+ const {f,db}=sandbox(t);
+ const {readPersonalDay}=require("../build/personal-work.js");
+ const dates=["2027-02-03","2027-02-04"];
+ const punches=dates.flatMap(date=>readPersonalDay(db,date).slots.map(slot=>({kind:"punch",date,mode:"backfill",key:slot.key,
+  requestId:randomUUID(),expectedRevision:0,plannedAt:slot.plannedAt,actualTime:"09:00"})));
+ assert.equal(punches.length,8);
+ assert.throws(()=>f.m1.savePersonalWork({kind:"punchBatch",punches:punches.map((v,i)=>i===7?{...v,expectedRevision:1}:v)}),{code:"conflict"});
+ assert.equal(db.prepare("SELECT count(*) AS n FROM personal_punch_revisions").get().n,0);
+ const request={kind:"punchBatch",punches};
+ f.m1.savePersonalWork(request); f.m1.savePersonalWork(request);
+ assert.equal(db.prepare("SELECT count(*) AS n FROM personal_punch_revisions").get().n,8);
+ assert.equal(validateProtection(f.capture()).summary.m1Version,21);
+});
+
+
+test("v0.7.3: March and February reports reconcile independently with the dated ledger",t=>{
+ const {f,a,db,ops,clock,record,save}=sandbox(t);
+ const last="2027-02-28",next="2027-03-02",opening="2027-02-27";
+ t.mock.method(Date,"now",()=>shanghaiMinute(next,"20:00"));
+ save({kind:"term",requestId:randomUUID(),expectedRevision:0,studentId:a.id,type:"package",effectiveOn:opening,
+  expiresOn:null,note:"合成期初",opening:{date:opening,quantityMs:360000000}});
+ for(const [date,end] of [[last,"11:15"],[next,"12:45"]]){
+  record(clock(a,{date,inAt:shanghaiMinute(date,"09:00"),outAt:shanghaiMinute(date,end)}));
+ }
+ assert.equal(readFeeView(db,a.id).remainingMs,338400000);
+ assert.equal(confirmedCourseHours(db,last,ops).monthMs,8100000);
+ assert.equal(confirmedCourseHours(db,next,ops).monthMs,13500000);
+ const summary=summarizeCourseHours(db,ops,f.m1.students(),{periods:[{label:"跨月",from:last,to:next}]});
+ assert.equal(summary.totals[0].confirmedMs,21600000);
+ assert.equal(summary.totals[0].onsiteMs,21600000);
+ assert.equal(validateProtection(f.capture()).summary.m1Version,21);
+});
+
+test("v0.7.3: clock arrival resolves a pending group projection and flags contradictory absence",t=>{
+ const {f,a,db,ops,clock}=sandbox(t);
+ const group=f.operations.groupedAttendance();
+ const apply=change=>group.apply({...change,requestId:randomUUID()});
+ const row=apply({kind:"visit",studentId:a.id,date:day,slot:"day",expectedRevision:0,add:true}).visit;
+ clock(a,{outAt:null});
+ const initial=group.stats(day,day);
+ assert.deepEqual([initial.students,initial.count,initial.onsiteMs,initial.absent],[1,1,null,0]);
+ apply({kind:"visit",studentId:a.id,date:day,slot:"day",expectedRevision:row.revision,status:"absent"});
+ const conflicted=group.stats(day,day);
+ assert.deepEqual([conflicted.students,conflicted.absent,conflicted.statusConflicts.length],[1,0,1]);
+ assert.deepEqual(readFeeDay(db,ops,day,[a.id]).contestedStudents,[a.id]);
+});

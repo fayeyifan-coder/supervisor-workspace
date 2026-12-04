@@ -195,6 +195,16 @@ export class OperationsDatabase {
     return this.transact(()=>clockChange(this.db,raw,new Set(this.m1.students().map(s=>s.id))));
   }
 
+  saveAttendanceClocks(raw:unknown) {
+    if((this.m1.version??0)<21)recovery("当前档案尚未启用到离校时钟。");
+    if(!Array.isArray(raw)||!raw.length||raw.length>100||raw.some(item=>!item||typeof item!=="object"||
+      item.date!==raw[0]?.date||item.kind!==raw[0]?.kind||!["arrival","departure","correction"].includes(item.kind))||
+      new Set(raw.map(item=>item.studentId)).size!==raw.length)
+      invalid("请核对同日批量登记的动作和学生名单。");
+    const students=new Set(this.m1.students().map(s=>s.id)),now=Date.now();
+    return this.transact(()=>raw.map(item=>clockChange(this.db,item,students,now)));
+  }
+
   static open(dataDirectory: string, m1: ScheduleStudents, allowInitialize = false): OperationsDatabase {
     const layout = operationsProtectionFor(m1.version ?? 1);
     const directory = resolve(dataDirectory);

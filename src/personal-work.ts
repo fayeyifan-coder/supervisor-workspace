@@ -118,6 +118,18 @@ export function writePersonalWork(db:DatabaseSync,value:unknown,now=Date.now()):
   db.prepare("INSERT INTO personal_shift_revisions VALUES (?,?,?,?,?,?,?)").run(scope,last+1,effective,input.requestId,sha,JSON.stringify(config),now);
   return null;
 }
+export function writePersonalWorkRequest(db:DatabaseSync,raw:unknown,now=Date.now()):null{
+  const input=planObject(raw);
+  if(input.kind!=="punchBatch")return writePersonalWork(db,input,now);
+  if(!Array.isArray(input.punches)||!input.punches.length||input.punches.length>28)
+    return invalid("请选择一至二十八个实际打卡时刻。");
+  const punches=input.punches.map(change);
+  if(!punches.every(v=>v.kind==="punch"&&v.mode==="backfill")||
+    new Set(punches.map(v=>v.kind==="punch"?v.date+"/"+v.key:null)).size!==punches.length)
+    return invalid("集中补记只能保存不同的实际打卡时刻。");
+  for(const punch of punches)writePersonalWork(db,punch,now);
+  return null;
+}
 export function verifyPersonalWork(db:DatabaseSync):void{
   const fail=()=>{throw new WorkspaceFault("recovery","个人班次或打卡历史不一致。");};
   try{
