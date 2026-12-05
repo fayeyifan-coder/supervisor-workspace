@@ -6,7 +6,7 @@ import { attendanceHalfDays, occupiedMilliseconds, mondayOf, shanghaiMinute, sha
 import { WorkspaceFault } from "./workspace-fault";
 import type { GroupReceiptStatus } from "./group-attendance-journal";
 import { clockAvailable, readClockVisits } from "./attendance-clock";
-import type { AttendanceKind } from "./course-hours-model";
+import type { AttendanceKind, ClockBackfill } from "./course-hours-model";
 
 export type GroupSlot = "day" | "am" | "pm";
 export type GroupStatus = "pending" | "attended" | "leave" | "absent";
@@ -23,7 +23,7 @@ export interface GroupConflict {
 }
 export interface GroupFacts {
   visits:{id:string;studentId:string;date:string;slot:GroupSlot;source:"precise"|"group";checkIn:number|null;checkOut:number|null;studySeconds:number|null;revision:number;
-    attendanceKind?:AttendanceKind; relatedGroups?:string[]}[];
+    attendanceKind?:AttendanceKind; relatedGroups?:string[]; backfill?:ClockBackfill}[];
   conflicts:GroupConflict[];
   timedConflicts?:{studentId:string;date:string;clockId:string;preciseId:string}[];
   statusConflicts?:{studentId:string;date:string;slot:GroupSlot;groupId:string;status:"leave"|"absent";visitIds:string[]}[];
@@ -77,7 +77,7 @@ const columns="id,student_id AS studentId,visit_on AS date,slot,origin,plan_stat
 export function listGroupVisits(db:DatabaseSync,from:string,to:string):GroupVisit[]{
   return db.prepare("SELECT "+columns+" FROM attendance_group_visits WHERE visit_on BETWEEN ? AND ? ORDER BY visit_on,slot,student_id").all(from,to) as unknown as GroupVisit[];
 }
-type Exact={id:string;studentId:string;revision:number;startAt:number;endAt:number;checkIn:number|null;checkOut:number|null;status:string;clock?:true};
+type Exact={id:string;studentId:string;revision:number;startAt:number;endAt:number;checkIn:number|null;checkOut:number|null;status:string;clock?:true;backfill?:ClockBackfill};
 function exactPlans(db:DatabaseSync,from:string,to:string,phase:"plan"|"actual"):Exact[]{
   const stamp=phase==="actual"?"check_in_at":"start_at";
   const visits=db.prepare(`SELECT id,student_id AS studentId,revision,start_at AS startAt,end_at AS endAt,check_in_at AS checkIn,check_out_at AS checkOut,status
@@ -85,7 +85,7 @@ function exactPlans(db:DatabaseSync,from:string,to:string,phase:"plan"|"actual")
     .all(shanghaiMinute(from,"00:00"),shanghaiMinute(shiftDate(to,1),"00:00")) as unknown as Exact[];
   if(phase==="actual")for(const item of readClockVisits(db,from,to))if(!item.cancelled)visits.push({
     id:item.id,studentId:item.studentId,revision:item.revision,startAt:item.inAt,endAt:item.outAt??item.inAt,
-    checkIn:item.inAt,checkOut:item.outAt,status:"attended",clock:true,
+    checkIn:item.inAt,checkOut:item.outAt,status:"attended",clock:true,backfill:item.backfill,
   });
   return visits;
 }
@@ -156,7 +156,8 @@ export function confirmedGroupFacts(db:DatabaseSync,from:string,to:string,studen
     study.forEach(v=>usedStudy.add(v.id));
     const on=shanghaiParts(p.checkIn!).date;
     return {id:p.id,studentId:p.studentId,date:on,slot:group?.slot??"day",source:group?"group":"precise",checkIn:p.checkIn,checkOut:p.checkOut,
-      studySeconds:study.length?study.reduce((sum,v)=>sum+v.studySeconds!,0):null,revision:p.revision,
+      studySeconds:p.backfill?.studySeconds??(study.length?study.reduce((sum,v)=>sum+v.studySeconds!,0):null),revision:p.revision,
+      ...(p.backfill?{backfill:p.backfill}:{}),
       ...(supportsClock?{attendanceKind:p.clock?"clock" as const:"precise" as const,relatedGroups:linked}:{})};
   });
   for(const v of g){

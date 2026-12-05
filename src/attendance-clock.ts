@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { ClockChange, ClockVisit } from "./course-hours-model";
-import { shanghaiMinute, shanghaiParts } from "./schedule-calendar";
+import type { ClockBackfill, ClockChange, ClockVisit } from "./course-hours-model";
+import { attendanceHalfDays, shanghaiMinute, shanghaiParts } from "./schedule-calendar";
 import { WorkspaceFault } from "./workspace-fault";
 
 export const clockTable = "attendance_clock_events";
@@ -26,6 +26,22 @@ const asVisit = (raw: unknown) => {
   const row = raw as Omit<ClockVisit,"cancelled"> & { cancelled: number };
   return { ...row, cancelled: Boolean(row.cancelled) };
 };
+const backfillMarker="SW-CLOCK-BACKFILL/1 ";
+function backfillDetails(raw:unknown):ClockBackfill{
+  const value=raw as ClockBackfill|null;
+  const whole=(n:unknown,max:number)=>n===null||typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=max;
+  if(!value||!whole(value.studySeconds,86400)||!whole(value.nonBillableMs,86400000)||
+    typeof value.original!=="string"||value.original.length>2000||value.original.includes("\0"))return invalid("补录的时长或粘贴原文无效。");
+  return {studySeconds:value.studySeconds,nonBillableMs:value.nonBillableMs,original:value.original};
+}
+function visibleVisit(visit:ClockVisit):ClockVisit{
+  if(!visit.reason.startsWith(backfillMarker))return visit;
+  try {
+    const {reason,details}=JSON.parse(visit.reason.slice(backfillMarker.length));
+    if(typeof reason==="string")return {...visit,reason,backfill:backfillDetails(details)};
+  }catch{/* An ordinary historic note may begin with these characters. */}
+  return visit;
+}
 export function clockAvailable(db: DatabaseSync) {
   return Number(db.prepare("PRAGMA user_version").get()?.user_version) >= 5;
 }
@@ -33,12 +49,12 @@ export function readClockVisits(db: DatabaseSync, from: string, to: string): Clo
   if(!clockAvailable(db))return [];
   return db.prepare(`SELECT ${columns} FROM attendance_clock_events v
     WHERE visit_on BETWEEN ? AND ? AND revision=(SELECT max(revision) FROM attendance_clock_events h WHERE h.id=v.id)
-    ORDER BY visit_on,check_in_at,id`).all(from,to).map(asVisit);
+    ORDER BY visit_on,check_in_at,id`).all(from,to).map(row=>visibleVisit(asVisit(row)));
 }
 export function readClockHistory(db:DatabaseSync,date:string):ClockVisit[]{
   if(shanghaiMinute(date,"00:00")===null)return invalid("请选择有效机构日期。");
   return db.prepare(`SELECT ${columns} FROM attendance_clock_events WHERE visit_on=? ORDER BY check_in_at,id,revision DESC`)
-    .all(date).map(asVisit);
+    .all(date).map(row=>visibleVisit(asVisit(row)));
 }
 function overlap(a: number,b: number|null,c: number,d: number|null) {
   const aEnd=b??Infinity,cEnd=d??Infinity;
@@ -53,14 +69,17 @@ export function clockChange(db: DatabaseSync, raw: unknown, studentIds: Readonly
   const reason=change.kind==="correction"||change.kind==="cancel"?change.reason:"";
   if(typeof reason!=="string"||reason.length>500||reason.includes("\0")||
     ((change.kind==="correction"||change.kind==="cancel")&&!reason.trim()))return invalid("请填写更正或撤销原因。");
+  if(reason.trim().startsWith(backfillMarker))return invalid("更正原因包含保留前缀，请重新填写。");
+  const backfill=change.kind==="correction"&&change.backfill!==undefined?backfillDetails(change.backfill):undefined;
+  const storedReason=backfill?backfillMarker+JSON.stringify({reason:reason.trim(),details:backfill}):reason.trim();
   const normalized={kind:change.kind,requestId:change.requestId,id:change.id,studentId:change.studentId,date:change.date,
-    expectedRevision:change.expectedRevision,reason:reason.trim(),...(change.kind==="correction"?{inAt:change.inAt,outAt:change.outAt}:{})};
+    expectedRevision:change.expectedRevision,reason:storedReason,...(change.kind==="correction"?{inAt:change.inAt,outAt:change.outAt}:{})};
   const digest=createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
   const receipt=db.prepare("SELECT "+columns+",request_sha256 FROM attendance_clock_events WHERE request_id=?").get(change.requestId);
   if(receipt){
     if(receipt.request_sha256!==digest)return conflict("相同请求已使用不同内容保存。");
     const {request_sha256:_,...row}=receipt;
-    return asVisit(row);
+    return visibleVisit(asVisit(row));
   }
   const rawPrior=db.prepare("SELECT "+columns+" FROM attendance_clock_events WHERE id=? ORDER BY revision DESC LIMIT 1").get(change.id);
   const prior=rawPrior?asVisit(rawPrior):null;
@@ -74,6 +93,16 @@ export function clockChange(db: DatabaseSync, raw: unknown, studentIds: Readonly
   const outAt=change.kind==="departure"?now:change.kind==="correction"?change.outAt:prior?.outAt??null;
   if(!validStamp(inAt,change.date)||(outAt!==null&&(!validStamp(outAt,change.date)||outAt<inAt))||
     (change.kind!=="cancel"&&(inAt>now||outAt!==null&&outAt>now)))return invalid("请登记当日真实时间，离校不得早于到校或晚于当前时间。");
+  if(backfill){
+    if(outAt===null||outAt<=inAt||(backfill.studySeconds??0)*1000>outAt-inAt||(backfill.nonBillableMs??0)>outAt-inAt)
+      return invalid("集中补录须核对完整时间，学习和不计费时长不能超过在校时长。");
+    const groups=db.prepare(`SELECT slot,attendance_status AS status,check_in_at AS start,check_out_at AS end
+      FROM attendance_group_visits WHERE student_id=? AND visit_on=? AND plan_state<>'withdrawn' AND attendance_status<>'pending'`)
+      .all(change.studentId,change.date);
+    if(groups.some(row=>(row.slot==="day"||attendanceHalfDays(change.date,"day",inAt,outAt).some(slot=>slot===row.slot))&&
+      (row.status!=="attended"||!prior&&(row.start===null||overlap(inAt,outAt,Number(row.start),row.end===null?null:Number(row.end))))))
+      return conflict("该时段已有分组考勤或请假、缺勤。请先核对原记录。");
+  }
   if(change.kind!=="cancel"){
     const other=readClockVisits(db,change.date,change.date).filter(v=>!v.cancelled&&v.id!==change.id&&v.studentId===change.studentId);
     if(other.some(v=>overlap(inAt,outAt,v.inAt,v.outAt)))return conflict("该学生已有重叠到离校记录。请结束在校记录或更正时间。");
@@ -85,10 +114,10 @@ export function clockChange(db: DatabaseSync, raw: unknown, studentIds: Readonly
       return conflict("已有重叠的精确签到。请使用原精确记录，或先核对两条记录的时间。");
   }
   const visit={id:change.id,studentId:change.studentId,date:change.date,revision:change.expectedRevision+1,
-    inAt,outAt,cancelled:change.kind==="cancel",reason:reason.trim(),savedAt:now};
+    inAt,outAt,cancelled:change.kind==="cancel",reason:storedReason,savedAt:now};
   db.prepare("INSERT INTO attendance_clock_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(visit.id,visit.revision,visit.studentId,visit.date,
     change.requestId,digest,change.kind,visit.inAt,visit.outAt,Number(visit.cancelled),visit.reason,visit.savedAt);
-  return visit;
+  return visibleVisit(visit);
 }
 export function verifyClockEvents(db: DatabaseSync, studentIds: ReadonlySet<string>) {
   const fail=()=>{throw new WorkspaceFault("recovery","到离校历史身份或修订不一致。");};

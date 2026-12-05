@@ -27,7 +27,7 @@ import { captureProtection, prepareProtectionRestore, ProtectionFiles, requireSu
 import { documentLimit, emptyPlan, type PlanPickResult, type PlanSourceCell } from "./study-plan-model";
 import { readPlanBoard } from "./study-plan-overview";
 import { linkPlanTask, listPlanTasks } from "./study-plan-links";
-import { getDailyContext } from "./learning-daily";
+import { getDailyContext, prepareBackfillLesson } from "./learning-daily";
 import { DailyDrafts } from "./learning-drafts";
 import { readTracking } from "./learning-tracking";
 import { readReview } from "./learning-week-review";
@@ -917,6 +917,11 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   }));
   handle(channels.attendanceClock,(event,raw:unknown)=>protect(event,async()=>feeWriteStores().ops.saveAttendanceClock(raw)));
   handle(channels.attendanceClockBatch,(event,raw:unknown)=>protect(event,async()=>feeWriteStores().ops.saveAttendanceClocks(raw)));
+  handle(channels.addBackfillLearning,(event,raw:unknown)=>protect(event,async()=>{
+    const {store,ops}=feeWriteStores();
+    const lesson=prepareBackfillLesson(store.protectionConnection(),ops.protectionConnection(),raw);
+    return "createdAt" in lesson?lesson:store.addLesson(lesson);
+  }));
   handle(channels.feeSave,(event,raw:unknown)=>protect(event,async()=>{
     const {store,ops}=feeWriteStores();
     return store.saveFeeChanges(ops.protectionConnection(),[{change:raw,source:null}])[0];

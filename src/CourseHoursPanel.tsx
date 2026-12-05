@@ -135,6 +135,7 @@ export function BillingToday({api,students,date,slot,data,groups,feeFilter,disab
   const operation=useOperation();
   const [editor,setEditor]=useState<TimedEdit>(),[inAt,setInAt]=useState(""),[outAt,setOutAt]=useState("");
   const [count,setCount]=useState(""),[deduction,setDeduction]=useState("0"),[reason,setReason]=useState("");
+  const [useSuggestedDeduction,setUseSuggestedDeduction]=useState(false);
   const [showHistory,setShowHistory]=useState(false);
   const [search,setSearch]=useState(""),[grade,setGrade]=useState(""),[filter,setFilter]=useState<RegisterFilter>("");
   const [picked,setPicked]=useState<string[]>([]),[batchTime,setBatchTime]=useState(false),[dayNow,setDayNow]=useState(now);
@@ -195,7 +196,7 @@ export function BillingToday({api,students,date,slot,data,groups,feeFilter,disab
   function edit(value:TimedEdit){
     setEditor(value);setReason("");operation.message("");
     if(value.kind==="time"){setInAt(timeText(value.visit?.inAt??null));setOutAt(timeText(value.visit?.outAt??null));}
-    if(value.kind==="charge"){setCount("");setDeduction("0");}
+    if(value.kind==="charge"){setCount("");setDeduction("0");setUseSuggestedDeduction(false);}
   }
   function clock(change:ClockChange){
     operation.run(()=>api.attendanceClock(change),()=>{setEditor(undefined);onSaved();});
@@ -216,7 +217,7 @@ export function BillingToday({api,students,date,slot,data,groups,feeFilter,disab
     if(editor.kind==="reverse")change={kind:"reverse",requestId:id(),studentId:editor.entry.studentId,entryId:editor.entry.id,reason};
     else{
       const {visit}=editor;
-      const nonBillableMs=hoursInput(deduction);
+      const nonBillableMs=useSuggestedDeduction?(visit.backfill?.nonBillableMs??0):hoursInput(deduction);
       const quantityMs=count.trim()===""&&visit.onsiteMs!==null&&nonBillableMs!==null?visit.onsiteMs-nonBillableMs:hoursInput(count);
       if(quantityMs===null||nonBillableMs===null||quantityMs<0||nonBillableMs<0){operation.message("请核对确认课时及不计费时长。");return;}
       change={kind:"charge",requestId:id(),studentId:visit.studentId,date:visit.date,
@@ -302,7 +303,11 @@ export function BillingToday({api,students,date,slot,data,groups,feeFilter,disab
         <label>离校<input type="time" step="1" value={outAt} onChange={e=>setOutAt(e.target.value)}/></label></>}
       {editor.kind==="charge"&&<>
         <p className="course-wide">原在校 {hoursDisplay(editor.visit.onsiteMs)} · 实际学习 {hoursDisplay(editor.visit.studySeconds===null?null:editor.visit.studySeconds*1000)}</p>
-        <label>不计费（小时）<input inputMode="decimal" value={deduction} onChange={e=>setDeduction(e.target.value)}/></label>
+         {editor.visit.backfill?.nonBillableMs!=null&&<label className="course-check course-wide">
+           <input type="checkbox" checked={useSuggestedDeduction} onChange={e=>setUseSuggestedDeduction(e.target.checked)}/>
+           采用补录的不计费时长 {hoursDisplay(editor.visit.backfill.nonBillableMs)}
+         </label>}
+         <label>不计费（小时）<input inputMode="decimal" disabled={useSuggestedDeduction} value={deduction} onChange={e=>setDeduction(e.target.value)}/></label>
         <label>人工课消（小时）<input inputMode="decimal" placeholder="留空采用在校减不计费" value={count} onChange={e=>setCount(e.target.value)}/></label>
       </>}
       {editor.kind==="reverse"&&reversalCutoff&&editor.entry.date<=reversalCutoff&&
