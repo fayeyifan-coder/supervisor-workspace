@@ -4,6 +4,7 @@ import type {GroupCommand,GroupFacts,GroupRoster,GroupSlot,GroupStatus,GroupView
 import type {GroupPending} from "./group-attendance-journal";
 import {mondayOf,shanghaiMinute,shanghaiParts,shiftDate,studyHours,weekday} from "./schedule-calendar";
 import {BillingToday,CourseHoursPanel} from "./CourseHoursPanel";
+import {AttendanceBackfillPanel} from "./AttendanceBackfillPanel";
 import {feeLabels,type FeeDay,type FeeType} from "./course-hours-model";
 import "./group-attendance.css";
 
@@ -26,7 +27,7 @@ interface Props {api:WorkspaceApi;students:Student[];visible:boolean;studentFilt
   onStudent?:(id:string,trigger:HTMLButtonElement)=>void}
 export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnabled,onPrecision,onSaved,onStudent}:Props){
   const [date,setDate]=useState(today),[slot,setSlot]=useState<GroupSlot>(()=>defaultSlot(today()));
-  const [mode,setMode]=useState<"register"|"roster"|"stats"|"course">("register"),[state,setState]=useState<GroupView>();
+  const [mode,setMode]=useState<"register"|"backfill"|"roster"|"stats"|"course">("register"),[state,setState]=useState<GroupView>();
   const [currentDate,setCurrentDate]=useState(today);
   const [feeDay,setFeeDay]=useState<{date:string;data:FeeDay}>(),[feeEditing,setFeeEditing]=useState(false);
   const [feeFilter,setFeeFilter]=useState<FeeType|"">("");
@@ -79,7 +80,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
     return()=>{current=false;};
   },[api,visible,reload]);
   useEffect(()=>{
-    if(!visible||!feeEnabled||mode!=="register")return;
+    if(!visible||!feeEnabled||mode!=="register"&&mode!=="backfill")return;
     let current=true;
     setFeeDay(undefined);
     void api.feeDay(date).then(r=>{
@@ -181,7 +182,12 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
     <header className="group-attendance-head">
       <div><h1>今日到课</h1><p className="muted">{date} · {weekend(date)?slots[slot]:"按日登记"}</p></div>
       <div className="schedule-buttons">
-        <button type="button" className="secondary" aria-pressed={mode==="register"} disabled={navigationLocked} onClick={()=>setMode("register")}>到课登记</button>
+        <button type="button" className="secondary" aria-pressed={mode==="register"} disabled={navigationLocked} onClick={()=>{
+          if(!weekend(date)||slot==="day")setSlot(defaultSlot(date));
+          setMode("register");
+        }}>到课登记</button>
+        {feeEnabled&&<button type="button" className="secondary" aria-pressed={mode==="backfill"} disabled={navigationLocked}
+          onClick={()=>setMode("backfill")}>集中补录</button>}
         <button type="button" className="secondary" aria-pressed={mode==="roster"} disabled={navigationLocked||!weekData} onClick={openRoster}>固定名单</button>
         <button type="button" className="secondary" aria-pressed={mode==="stats"} disabled={navigationLocked} onClick={()=>openStats()}>时长统计</button>
         {feeEnabled&&<button type="button" className="secondary" aria-pressed={mode==="course"} disabled={navigationLocked} onClick={()=>setMode("course")}>课包课时</button>}
@@ -197,8 +203,8 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
         onChange={e=>{setFeeFilter(e.target.value as FeeType|"");setSelected([]);}}>
         <option value="">全部收费类型</option>{Object.entries(feeLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select></label>}
-      {weekend(date)&&mode==="register"&&<div className="schedule-buttons" aria-label="半日分组">
-        {(["am","pm"] as const).map(value=><button key={value} type="button" className="secondary" aria-pressed={slot===value} disabled={navigationLocked}
+      {(weekend(date)&&mode==="register"||mode==="backfill")&&<div className="schedule-buttons" aria-label="半日分组">
+        {(mode==="backfill"?["am","pm","day"] as const:["am","pm"] as const).map(value=><button key={value} type="button" className="secondary" aria-pressed={slot===value} disabled={navigationLocked}
           onClick={()=>{if(navigationLocked||value===slot)return;setSlot(value);setSelected([]);setTarget("");}}>{slots[value]}</button>)}
       </div>}
     </div>
@@ -209,6 +215,9 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
       disabled={busy||!weekData||!fees} onSaved={()=>{setFeeDay(undefined);setReload(n=>n+1);onSaved();}} onEditing={setFeeEditing}
       onPresent={(entries,studySeconds)=>void submit(entries.map(({id,visit})=>visit?command(visit,{status:"attended",studySeconds}):
         {kind:"visit",requestId:requestId(),studentId:id,date,slot,expectedRevision:0,status:"attended",studySeconds,add:true}))}/> }
+    {feeEnabled&&mode==="backfill"&&<AttendanceBackfillPanel key={date+"/"+slot} api={api} students={students}
+      date={date} slot={slot} week={weekData} data={fees} disabled={busy||retry.length>0||journal.kind!=="empty"}
+      onEditing={setFeeEditing} onSaved={()=>{setReload(n=>n+1);onSaved();}}/>}
     {feeEnabled&&mode==="course"&&<CourseHoursPanel key={date} api={api} students={students} date={date} studentId={studentFilter} onEditing={setFeeEditing} onSaved={onSaved}/>}
     {journal.kind==="pending"&&journal.receipts&&<p className="notice pending" role="status">
       已提交 {journal.receipts.filter(s=>s==="committed").length} 项 · 未提交 {journal.receipts.filter(s=>s==="uncommitted").length} 项 · 无法确认 {journal.receipts.filter(s=>s==="unknown").length} 项

@@ -3,6 +3,11 @@ export const feeLabels = {
 } as const;
 export type FeeType = keyof typeof feeLabels;
 export type AttendanceKind = "clock" | "precise" | "group";
+export interface ClockBackfill {
+  studySeconds: number | null;
+  nonBillableMs: number | null;
+  original: string;
+}
 export type FeeSource = { workbook: string; sheet: "term" | "package"; row: number; column?: "C" | "H" | "O" };
 export interface FeeTerm {
   studentId: string; revision: number; type: FeeType; effectiveOn: string; expiresOn: string | null;
@@ -10,11 +15,11 @@ export interface FeeTerm {
 }
 export interface ClockVisit {
   id: string; studentId: string; date: string; revision: number; inAt: number; outAt: number | null;
-  cancelled: boolean; reason: string; savedAt: number;
+  cancelled: boolean; reason: string; savedAt: number; backfill?: ClockBackfill;
 }
 export type ClockChange = { requestId: string; id: string; studentId: string; date: string; expectedRevision: number } & (
   { kind: "arrival" | "departure" } |
-  { kind: "correction"; inAt: number; outAt: number | null; reason: string } |
+  { kind: "correction"; inAt: number; outAt: number | null; reason: string; backfill?: ClockBackfill } |
   { kind: "cancel"; reason: string }
 );
 export interface AttendanceBasis {
@@ -39,7 +44,7 @@ export interface BillableVisit {
   id: string; kind: AttendanceKind; studentId: string; date: string; slot: "day" | "am" | "pm"; revision: number;
   inAt: number | null; outAt: number | null; onsiteMs: number | null; studySeconds: number | null;
   status: "missingTime" | "conflict" | "priorBalance" | "missingBalance" | "pending" | "confirmed" | "review" | "notPackage";
-  entry: HourEntry | null; contradictions?: ("leave" | "absent")[];
+  entry: HourEntry | null; contradictions?: ("leave" | "absent")[]; attendanceNeedsReview?: true; backfill?: ClockBackfill;
 }
 export interface FeeDay {
   types: Record<string, FeeType>; cutoffs: Record<string, string | null>; visits: BillableVisit[]; reviews: HourEntry[];

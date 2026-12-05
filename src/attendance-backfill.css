@@ -1,0 +1,45 @@
+.attendance-backfill {
+  padding: 16px;
+  border: 1px solid var(--line, #d8e0d8);
+  border-radius: 8px;
+  background: var(--surface, #fcfdfa);
+}
+.backfill-paste {
+  border-block: 1px solid var(--line, #d8e0d8);
+  padding: 10px 0;
+}
+.backfill-paste summary, .backfill-scroll summary { cursor: pointer; }
+.backfill-paste[open] label { margin: 10px 0 4px; }
+.backfill-paste button { margin-top: 8px; }
+.backfill-paste textarea { width: min(100%, 760px); }
+.backfill-filters { align-items: end; }
+.backfill-scroll { max-width: 100%; }
+.backfill-scroll table { min-width: 925px; }
+.backfill-scroll th:first-child { min-width: 125px; }
+.backfill-scroll .backfill-grade th { color: #52645b; font-size: 0.85rem; padding-top: 12px; }
+.backfill-scroll :is(td, th) { vertical-align: top; }
+.backfill-scroll td:nth-child(n+2):nth-child(-n+6) {
+  width: 83px;
+  font-variant-numeric: tabular-nums;
+}
+.backfill-scroll td:nth-child(7) { min-width: 175px; }
+.backfill-scroll td:nth-child(8) { min-width: 190px; }
+.backfill-scroll input:not([type=checkbox]), .backfill-scroll textarea, .backfill-scroll select {
+  width: 100%;
+  padding: 5px 6px;
+}
+.backfill-scroll input:focus-visible, .backfill-scroll textarea:focus-visible, .backfill-scroll select:focus-visible {
+  outline: 2px solid #316452;
+  outline-offset: 1px;
+}
+.backfill-scroll :is(textarea, pre) { overflow-wrap: anywhere; white-space: pre-wrap; }
+.backfill-scroll small { display: block; margin-top: 4px; }
+.backfill-scroll strong[data-review=true] { color: #854518; }
+.backfill-scroll label.backfill-check { display: flex; align-items: start; margin-top: 4px; }
+.backfill-scroll .backfill-link { border: none; background: none; text-decoration: underline; padding: 4px 0; }
+.backfill-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.backfill-actions > span { margin-inline-end: auto; }
+@media (max-width: 680px) {
+  .attendance-backfill { padding: 10px; }
+  .backfill-actions > span { flex-basis: 100%; }
+}

@@ -134,23 +134,23 @@ export function readFeeDay(m1:DatabaseSync,ops:DatabaseSync,rawDate:unknown,stud
   const facts=confirmedGroupFacts(ops,on,on);
   const normalized=facts.visits.map(v=>({
     id:v.id,kind:v.attendanceKind??v.source,studentId:v.studentId,date:v.date,slot:v.slot,revision:v.revision,
-    inAt:v.checkIn,outAt:v.checkOut,studySeconds:v.studySeconds,relatedGroups:v.relatedGroups??[],certain:true,
+    inAt:v.checkIn,outAt:v.checkOut,studySeconds:v.studySeconds,relatedGroups:v.relatedGroups??[],certain:true,backfill:v.backfill,
   }));
   const present=new Set(normalized.flatMap(v=>[v.id,...v.relatedGroups]));
   const unresolved=new Set(facts.conflicts.flatMap(row=>[row.preciseId,row.visitId]));
   for(const v of listGroupVisits(ops,on,on))if(v.status==="attended"&&!present.has(v.id))normalized.push({
     id:v.id,kind:"group",studentId:v.studentId,date:on,slot:v.slot,revision:v.revision,inAt:v.checkInAt,outAt:v.checkOutAt,
-    studySeconds:v.studySeconds,relatedGroups:[],certain:false,
+    studySeconds:v.studySeconds,relatedGroups:[],certain:false,backfill:undefined,
   });
   for(const v of readClockVisits(ops,on,on))if(!v.cancelled&&!present.has(v.id))normalized.push({
     id:v.id,kind:"clock",studentId:v.studentId,date:on,slot:"day",revision:v.revision,inAt:v.inAt,outAt:v.outAt,
-    studySeconds:null,relatedGroups:[],certain:false,
+    studySeconds:v.backfill?.studySeconds??null,relatedGroups:[],certain:false,backfill:v.backfill,
   });
   const start=shanghaiMinute(on,"00:00")!;
   const precise=ops.prepare(`SELECT id,student_id AS studentId,revision,check_in_at AS inAt,check_out_at AS outAt FROM attendance_plans
     WHERE status='attended' AND check_in_at>=? AND check_in_at<?`).all(start,start+maxDay) as unknown as
     Pick<BillableVisit,"id"|"studentId"|"revision"|"inAt"|"outAt">[];
-  for(const v of precise)if(!present.has(v.id))normalized.push({...v,kind:"precise",date:on,slot:"day",studySeconds:null,relatedGroups:[],certain:false});
+  for(const v of precise)if(!present.has(v.id))normalized.push({...v,kind:"precise",date:on,slot:"day",studySeconds:null,relatedGroups:[],certain:false,backfill:undefined});
   const types:FeeDay["types"]={},cutoffs:FeeDay["cutoffs"]={},activeCharges=new Map<string,HourEntry[]>();
   const correctedGroups=new Map<string,Set<string>>();
   const reviews=new Map<string,HourEntry>();
@@ -190,7 +190,8 @@ export function readFeeDay(m1:DatabaseSync,ops:DatabaseSync,rawDate:unknown,stud
       changed.length?"review":entry?"confirmed":!cutoff?"missingBalance":on<=cutoff?"priorBalance":"pending";
     for(const item of blocked?matching:changed)reviews.set(item.id,item);
     return {kind:v.kind,id:v.id,studentId:v.studentId,date:on,slot:v.slot,revision:v.revision,inAt:v.inAt,outAt:v.outAt,onsiteMs,
-      studySeconds:v.studySeconds,status,entry,...(contradictions.length?{contradictions}:{})};
+      studySeconds:v.studySeconds,status,entry,...(contradictions.length?{contradictions}:{}),
+      ...(blocked?{attendanceNeedsReview:true as const}:{}),...(v.backfill?{backfill:v.backfill}:{})};
   });
   return {types,cutoffs,visits,reviews:[...reviews.values()],contestedStudents:[...new Set([
     ...(facts.statusConflicts??[]),...(facts.timedConflicts??[]),...facts.conflicts,

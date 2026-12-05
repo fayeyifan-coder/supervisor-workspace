@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Lesson } from "./contracts";
+import { createHash } from "node:crypto";
+import type { Lesson, LessonInput } from "./contracts";
+import { readFeeDay } from "./course-hours";
 import { planDate } from "./study-plan-model";
 import { listPlanTasks } from "./study-plan-links";
 import { currentPlan, studentPlanViews } from "./study-plan-versions";
@@ -94,6 +96,33 @@ export function getDailyContext(db: DatabaseSync, ops: DatabaseSync, id: unknown
 }
 
 const completionLabels:Record<DailyCompletion,string>={complete:"完成",partial:"部分完成",incomplete:"未完成"};
+function backfillRecords(db:DatabaseSync,studentId:string,date:string) {
+  return db.prepare("SELECT id,subject,task FROM learning_records WHERE student_id=? AND study_date=? ORDER BY created_at,id")
+    .all(studentId,date) as unknown as Pick<Lesson,"id"|"subject"|"task">[];
+}
+const savedLesson=(db:DatabaseSync,id:string):Lesson=>({...db.prepare("SELECT id,student_id AS studentId,study_date AS date,subject,task,completion,assessment,next_step AS nextStep,created_at AS createdAt FROM learning_records WHERE id=?")
+  .get(id)}) as unknown as Lesson;
+export function prepareBackfillLesson(db:DatabaseSync,ops:DatabaseSync,raw:unknown,now=Date.now()):Lesson|LessonInput {
+  const row=planObject(raw), studentId=planId(row.studentId),attendanceId=planId(row.attendanceId);
+  const date=planString(row.date,10,true),subject=planString(row.subject,40,true),task=planString(row.content,500,true);
+  if(!planDate(date)||date>shanghaiParts(now).date||typeof row.supplement!=="boolean"||
+    typeof row.attendanceRevision!=="number"||!Number.isSafeInteger(row.attendanceRevision)||row.attendanceRevision<1)
+    return invalid("学习登记日期、考勤版本或确认状态无效。");
+  const records=backfillRecords(db,studentId,date);
+  const exact=records.find(item=>sameSubject(item.subject,subject)&&item.task.trim()===task);
+  if(exact)return savedLesson(db,exact.id);
+  if(records.length&&!row.supplement)return conflict("同日已有 "+records.length+" 条学习记录。核对内容后选择作为补充。");
+  const visit=readFeeDay(db,ops,date,[studentId],now).visits.find(item=>item.id===attendanceId&&item.studentId===studentId);
+  if(!visit||visit.revision!==row.attendanceRevision||visit.attendanceNeedsReview||visit.inAt===null||visit.outAt===null)
+    return conflict("该次考勤已变化或尚未核对，请重新读取。");
+  const context=getDailyContext(db,ops,studentId,date);
+  if(context.tasks.some(item=>sameSubject(item.subject,subject)&&item.content.trim()===task))
+    return conflict("同日已有相同详细任务，可从原任务补充学习登记。");
+  const hex=createHash("sha256").update(JSON.stringify(["attendance-backfill-lesson",studentId,date,subject.normalize("NFKC"),task])).digest("hex");
+  const id=hex.slice(0,8)+"-"+hex.slice(8,12)+"-4"+hex.slice(13,16)+"-8"+hex.slice(17,20)+"-"+hex.slice(20,32);
+  // Keep the lesson in the existing format so v0.7.3 can read a backup with new records.
+  return {id,studentId,date,subject,task,completion:"未登记",assessment:"",nextStep:""};
+}
 export function saveQuickLesson(db:DatabaseSync,ops:DatabaseSync,raw:unknown,now=Date.now()):Lesson {
   const input=dailyInput(raw);
   const prior=db.prepare("SELECT details_json FROM learning_record_details WHERE lesson_id=?").get(input.id);
@@ -128,8 +157,7 @@ export function saveQuickLesson(db:DatabaseSync,ops:DatabaseSync,raw:unknown,now
     db.prepare("INSERT INTO learning_record_details VALUES(?,?,?,?,?)")
       .run(input.id,input.attendanceId,input.taskId,input.priorTaskId,JSON.stringify(input));
   }
-  return db.prepare("SELECT id,student_id AS studentId,study_date AS date,subject,task,completion,assessment,next_step AS nextStep,created_at AS createdAt FROM learning_records WHERE id=?")
-    .get(input.id) as unknown as Lesson;
+  return savedLesson(db,input.id);
 }
 
 export function verifyDailyRecords(db:DatabaseSync,ops?:DatabaseSync){
