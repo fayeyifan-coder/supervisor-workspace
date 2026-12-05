@@ -60,6 +60,10 @@ test("backfill parses Excel tabular rows, quoted cell text and local natural-lan
   assert(notes.content.includes("整理比例应用题"));
   const [evening]=parseBackfillPaste("2027年2月6日 合成签到乙 下午 4:30 离校 在校2 小时 15 分钟");
   assert.deepEqual([evening.name,evening.statedDate,evening.end,durationSeconds(evening.onsite)],["合成签到乙","2027年2月6日","16:30",8100]);
+  assert.equal(parseBackfillPaste("合成签到乙 中午11:30离校 在校1小时")[0].end,"11:30");
+  const [midnight]=parseBackfillPaste("合成签到乙 晚上12:30离校 在校1小时");
+  assert.equal(midnight.end,"");
+  assert.equal(midnight.unclear,true);
   assert.equal(parseBackfillPaste("合成签到乙 16:00 说明")[0].unclear,true);
 });
 

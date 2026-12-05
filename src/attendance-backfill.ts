@@ -124,8 +124,11 @@ function natural(original:string):PastedAttendance{
   let unclear=false;
   text=text.replace(/(上午|下午|晚上|中午)\s*(\d{1,2})(:[0-5]\d(?::[0-5]\d)?)/g,(original,half:string,rawHours:string,minutes:string)=>{
     const hours=Number(rawHours);
-    if(hours===0||hours>23||half==="上午"&&hours>=12){unclear=true;return original;}
-    return String(half!=="上午"&&hours<12?hours+12:hours)+minutes;
+    const ambiguous=hours===0||hours>23||half==="上午"&&hours>=12||half==="晚上"&&hours===12||
+      half==="中午"&&hours!==1&&(hours<11||hours>13);
+    if(ambiguous){unclear=true;return "［"+original+"］";}
+    const addTwelve=half==="中午"?hours===1:half!=="上午"&&hours<12;
+    return String(addTwelve?hours+12:hours)+minutes;
   });
   const take=(pattern:RegExp)=>{const match=pattern.exec(text);if(match)text=text.replace(match[0]," ");return match;};
   const range=take(new RegExp("("+timeText+")\\s*(?:[-—–~至到])\\s*("+timeText+")"));
