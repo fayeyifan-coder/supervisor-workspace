@@ -97,8 +97,9 @@ export function ReportSettingsFields({value,onChange,students,studentId,onStuden
   </>;
 }
 export function ReportAttendanceFields({value,stats,onChange}:{value:ReportDraft;stats?:ReportStatistics;onChange:(patch:Partial<ReportDraft>)=>void}){
+  const referenceOnly=value.type!=="weekend";
   return <details className="report-section">
-    <summary>出勤统计与课消</summary>
+    <summary>{referenceOnly?"出勤统计参考":"出勤统计与课消"}</summary>
     {stats&&<div className="report-stat-suggestion">
       {stats.notes.map(note=><p className={stats.needsReview?"notice pending":"muted"} key={note}>{note}</p>)}
       {stats.halfDayVisits!==null&&<p className="muted">已登记半日到课 {stats.halfDayVisits} 人次</p>}
@@ -106,14 +107,15 @@ export function ReportAttendanceFields({value,stats,onChange}:{value:ReportDraft
         const n=stats.values[key];
         return <div key={key}><dt>{statFields[key]}</dt><dd>应到 {n.expected||"—"} · 实到 {n.actual||"—"} · {n.rate||"—"}</dd></div>;
       })}</dl>
+      {referenceOnly?<p className="muted">按半日和全天统计。校区报告中的各时段人数由老师核对填写。</p>:
       <button type="button" className="secondary" disabled={stats.needsReview||!Object.values(stats.values).some(row=>row.expected||row.actual)}
         onClick={()=>{
           if(Object.values(value.attendance).some(row=>row.expected||row.actual||row.rate)&&
             !window.confirm("用当前出勤统计建议替换已填数据？"))return;
           onChange({attendance:stats.values,attendanceRefs:stats.refs});
-        }}>采用出勤统计建议</button>
+        }}>采用出勤统计建议</button>}
     </div>}
-    {(Object.keys(statFields) as (keyof typeof statFields)[]).map(key=><fieldset className="report-inline" key={key}>
+    {!referenceOnly&&<>{(Object.keys(statFields) as (keyof typeof statFields)[]).map(key=><fieldset className="report-inline" key={key}>
       <legend>{statFields[key]}</legend>
       {(Object.keys(labels) as (keyof typeof labels)[]).map(field=><label key={field}>{labels[field]}
         <input maxLength={20} value={value.attendance[key][field]} onChange={event=>onChange({
@@ -121,7 +123,7 @@ export function ReportAttendanceFields({value,stats,onChange}:{value:ReportDraft
         })}/></label>)}
     </fieldset>)}
     <div className="report-fields"><label>今日课消<input maxLength={30} value={value.todayLessons} onChange={event=>onChange({todayLessons:event.target.value})}/></label>
-      <label>当月总课消<input maxLength={30} value={value.monthLessons} onChange={event=>onChange({monthLessons:event.target.value})}/></label></div>
+      <label>当月总课消<input maxLength={30} value={value.monthLessons} onChange={event=>onChange({monthLessons:event.target.value})}/></label></div></>}
   </details>;
 }
 export function ReportFields({date,value,settings,facts,personalShift,onChange,onSaveCombination}:{date:string;value:ReportDraft;settings:ReportSettings;
@@ -265,7 +267,7 @@ export function ReportFields({date,value,settings,facts,personalShift,onChange,o
         </div>;
       })}
     </section>
-    {value.type==="weekend"&&<ReportAttendanceFields value={value} stats={facts?.statistics} onChange={onChange}/>}
+    {(value.type==="weekend"||facts&&[0,6].includes(weekday(date)))&&<ReportAttendanceFields value={value} stats={facts?.statistics} onChange={onChange}/>}
     <div className="report-section report-reflection">
       <button type="button" className="secondary" disabled={!summaryDraft||summaryDraft.length>5000} onClick={()=>{
         if(!value.summary||window.confirm("用已核对事项生成分类总结草稿？现有总结正文会被替换。"))onChange({summary:summaryDraft});

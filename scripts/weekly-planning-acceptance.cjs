@@ -108,11 +108,15 @@ module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
       inAt:shanghaiMinute(saturday,"09:00"),outAt:shanghaiMinute(saturday,"11:00"),reason:"合成真实时段登记"});
     assert.equal((await result("feeView",student.id)).entries.length,0);
   }
+  assert.deepEqual((await result("reportFacts",saturday)).statistics.values.day,{expected:"3",actual:"3",rate:"100%"});
   await click("每日日报",".workspace-primary button");
   await setDate(".daily-report header input[type=date]",saturday);
-  await click("刷新当天事实",".daily-report button");
-  await wait(()=>ui("document.querySelector('.report-stat-grid')?.textContent.includes('应到 3 · 实到 3 · 100%')"),"report attendance preview");
-  assert.deepEqual((await result("reportFacts",saturday)).statistics.values.day,{expected:"3",actual:"3",rate:"100%"});
+  await wait(()=>ui("document.querySelector('.daily-report .report-basics select')?.value==='branch'"),"default campus weekend template");
+  const reading="Array.from(document.querySelectorAll('.daily-report button')).find(x=>x.textContent.trim()==='刷新当天事实')";
+  const visible="document.querySelector('.report-stat-grid')?.textContent.includes('应到 3 · 实到 3 · 100%')";
+  await wait(()=>ui("Boolean("+visible+"||("+reading+"&&!"+reading+".disabled))"),"report facts ready to review");
+  if(!await ui(visible))await click("刷新当天事实",".daily-report button");
+  await wait(()=>ui(visible),"report attendance preview");
   await ui("document.querySelector('.report-stat-grid').closest('details').open=true;true");
   await shot("weekend-report.png",".report-stat-grid");
   return {twoSessions:true,todayExpected:true,handoverPreview:true,selectiveCancellation:true,restart:true,
