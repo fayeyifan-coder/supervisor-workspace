@@ -1,6 +1,7 @@
 import type {DatabaseSync} from "node:sqlite";
 import type {Student} from "./contracts";
 import type {GroupFacts,GroupView} from "./group-attendance";
+import {expectedAttendance,type ExpectedWeek} from "./weekly-planning";
 import {readWeekFacts} from "./learning-week-review";
 import {attendanceHalfDays,shanghaiMinute,shanghaiParts,shiftDate,weekday} from "./schedule-calendar";
 import type {OfficeArchiveView} from "./teaching-office-model";
@@ -8,23 +9,23 @@ import type {ReportCandidate,ReportFacts,ReportRef,ReportStatistics} from "./dai
 
 const rate=(a:number|null,b:number|null)=>a===null||!b||a>b?"":(Math.round(a/b*1000)/10)+"%";
 const numberText=(n:number|null)=>n===null?"":String(n);
-export function reportAttendance(date:string,view:GroupView,actual:GroupFacts):ReportStatistics{
+export function reportAttendance(date:string,view:GroupView,actual:GroupFacts,week:ExpectedWeek):ReportStatistics{
   const weekend=[0,6].includes(weekday(date));
   const rows=view.visits.filter(row=>row.date===date&&row.slot!=="day"&&(row.planState==="expected"||row.status!=="pending"));
   const conflicts=actual.conflicts.filter(row=>row.date===date);
   const timed=(actual.timedConflicts??[]).some(row=>row.date===date);
   const contested=(actual.statusConflicts??[]).filter(row=>row.date===date);
-  const expected=rows.filter(row=>row.planState==="expected");
+  const expected={am:expectedAttendance(week,date,"am"),pm:expectedAttendance(week,date,"pm"),day:expectedAttendance(week,date)};
   const attended=actual.visits.filter(row=>row.date===date).flatMap(row=>
     attendanceHalfDays(date,row.slot,row.checkIn,row.checkOut).map(slot=>({row,slot})));
   const stats=(slot:"am"|"pm"|"day")=>{
     const scoped=rows.filter(row=>slot==="day"||row.slot===slot);
-    const plans=expected.filter(row=>slot==="day"||row.slot===slot);
+    const plannedStudents=expected[slot].students;
     const arrivals=attended.filter(v=>slot==="day"||v.slot===slot);
-    const n=view.enabled||plans.length?new Set(plans.map(row=>row.studentId)).size:null;
+    const n=view.enabled||plannedStudents.size?plannedStudents.size:null;
     const a=arrivals.length?new Set(arrivals.map(v=>v.row.studentId)).size:
       scoped.length&&scoped.every(row=>row.status!=="pending")&&!timed&&!conflicts.some(row=>slot==="day"||row.slot===slot)?0:null;
-    const extra=arrivals.some(v=>!plans.some(plan=>plan.studentId===v.row.studentId&&(slot==="day"||plan.slot===v.slot)));
+    const extra=arrivals.some(v=>!plannedStudents.has(v.row.studentId));
     const markedForReview=(n!==null&&a!==null&&a>n)||(extra&&a!==null&&n===null)||timed||
       conflicts.some(row=>slot==="day"||row.slot===slot)||contested.some(row=>slot==="day"||row.slot===slot);
     return {expected:numberText(n),actual:numberText(a),rate:markedForReview?"":rate(a,n),markedForReview};
@@ -35,14 +36,16 @@ export function reportAttendance(date:string,view:GroupView,actual:GroupFacts):R
   const empty={expected:"",actual:"",rate:""};
   const notes:string[]=[];
   if(weekend){
-    notes.push("按已确认的分组与实际到课记录统计。全天按学生去重，上午和下午各自计一次。");
-    if(expected.some(row=>row.status==="pending"&&!attended.some(v=>v.slot===row.slot&&v.row.studentId===row.studentId)))
-      notes.push("预计名单仍有待确认项，实际数只反映当前已登记结果。");
-    if(attended.some(v=>!expected.some(plan=>plan.studentId===v.row.studentId&&plan.slot===v.slot)))
+    notes.push("预计名单来自固定分组、精确排课及有效周期安排。上午、下午及全天分别按学生去重。");
+    const missing=(slot:"am"|"pm")=>[...expected[slot].students].some(id=>
+      !attended.some(v=>v.slot===slot&&v.row.studentId===id));
+    if(missing("am")||missing("pm"))
+      notes.push("预计名单仍有未登记实际到课的学生。");
+    if(attended.some(v=>!expected[v.slot].students.has(v.row.studentId)))
       notes.push("存在临时到访。实际人数超出应出勤时，出勤率留空，须人工核对。");
     if(conflicts.length||timed||contested.length)notes.push("存在待核对的实际到课或状态，须人工确定出勤统计。");
   }
-  const refs=new Map([...rows,...attended.map(v=>v.row)].map(row=>[row.id,{kind:"attendance" as const,id:row.id,revision:String(row.revision),studentIds:[row.studentId]}]));
+  const refs=new Map([...rows.filter(row=>row.revision>0),...expected.day.plans,...attended.map(v=>v.row)].map(row=>[row.id,{kind:"attendance" as const,id:row.id,revision:String(row.revision),studentIds:[row.studentId]}]));
   const halfDays=new Set(attended.map(v=>v.row.studentId+"/"+v.slot));
   return {values:weekend?{am:amValues,pm:pmValues,day:dayValues}:{am:empty,pm:{...empty},day:{...empty}},
     refs:weekend?[...refs.values()]:[],halfDayVisits:weekend&&halfDays.size?halfDays.size:null,notes,needsReview:weekend&&(am||pm||day)};
@@ -52,7 +55,7 @@ const officeNames={progress:"个人学习进度表",parent:"家校沟通表",wee
 const completionNames:Record<string,string>={complete:"已登记完成",partial:"部分完成",incomplete:"未完成",unassessed:"完成程度未评估",
   done:"任务流程已结束",skipped:"任务已跳过",in_progress:"进行中"};
 export function readReportFacts(stores:{m1:DatabaseSync;ops:DatabaseSync;work:DatabaseSync},date:string,students:Student[],
-  view:GroupView,attendance:GroupFacts,office:OfficeArchiveView|null):ReportFacts{
+  view:GroupView,attendance:GroupFacts,office:OfficeArchiveView|null,week:ExpectedWeek):ReportFacts{
   const begin=shanghaiMinute(date,"00:00")!,end=shanghaiMinute(shiftDate(date,1),"00:00")!;
   const {m1,work}=stores, candidates:ReportCandidate[]=[];
   const aliases=new Map(students.map(student=>[student.id,student.alias]));
@@ -116,7 +119,7 @@ export function readReportFacts(stores:{m1:DatabaseSync;ops:DatabaseSync;work:Da
     warnings.push("有本日教学办公归档未通过文件核对，未加入候选。");
   if(attendance.conflicts.length||attendance.timedConflicts?.length||attendance.statusConflicts?.length)warnings.push("有实际到课待核对，暂未列入已确认的到课候选。");
   return {activeStudents:students.filter(student=>!student.lifecycleStatus||student.lifecycleStatus==="active").length,
-    statistics:reportAttendance(date,view,attendance),candidates,warnings};
+    statistics:reportAttendance(date,view,attendance,week),candidates,warnings};
 }
 
 export function recentReportLearning(m1:DatabaseSync,date:string,studentId:string):ReportCandidate[]{

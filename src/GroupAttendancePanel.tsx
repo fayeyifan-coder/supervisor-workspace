@@ -2,11 +2,11 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import type {Student,WorkspaceApi} from "./contracts";
 import type {GroupCommand,GroupFacts,GroupRoster,GroupSlot,GroupStatus,GroupView,GroupVisit} from "./group-attendance";
 import type {GroupPending} from "./group-attendance-journal";
-import {attendanceHalfDays,isExpectedVisit,mondayOf,shanghaiMinute,shanghaiParts,shiftDate,studyHours,weekday} from "./schedule-calendar";
+import {mondayOf,shanghaiMinute,shanghaiParts,shiftDate,studyHours,weekday} from "./schedule-calendar";
 import {BillingToday,CourseHoursPanel} from "./CourseHoursPanel";
 import {AttendanceBackfillPanel} from "./AttendanceBackfillPanel";
 import {UnifiedPlanningPanel} from "./UnifiedPlanningPanel";
-import {plannedCell,type PlanningWeek} from "./weekly-planning";
+import {expectedAttendance,plannedCell,type PlanningWeek} from "./weekly-planning";
 import {feeLabels,type FeeDay,type FeeType} from "./course-hours-model";
 import "./group-attendance.css";
 
@@ -48,6 +48,7 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
   const [facts,setFacts]=useState<GroupFacts>();
   const navigationLocked=busy||feeEditing||retry.length>0;
   const monday=mondayOf(date);
+  const expected=planned?.week===monday?expectedAttendance(planned,date,slot):undefined;
   const active=students.filter(s=>(s.lifecycleStatus??"active")==="active");
   const names=useMemo(()=>new Map(students.map(s=>[s.id,s.alias])),[students]);
   function chooseDate(value:string){
@@ -224,18 +225,14 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
       <summary>预计名单与精确排课</summary>
       {active.flatMap(student=>{
         const cell=plannedCell(planned,student.id,date);
-        const relevant=slot==="day"||cell.groups.some(row=>row.slot===slot||row.slot==="day")||
-          cell.timed.some(row=>attendanceHalfDays(date,"day",row.startAt,row.endAt).includes(slot));
-        return cell.label&&relevant?[<p key={student.id}>{student.alias} · {cell.label}</p>]:[];
+        return cell.label&&expected?.students.has(student.id)?[<p key={student.id}>{student.alias} · {cell.label}</p>]:[];
       })}
     </details>}
     {feeEditing&&mode==="register"&&<p className="muted">请先保存或取消当前编辑，或核对未决请求，再切换日期或场次。</p>}
     {feeEnabled&&mode==="register"&&<BillingToday key={date+"/"+slot} api={api} students={students} date={date} slot={slot} data={fees}
       groups={(planned?.week===monday?planned.groups:weekData?.visits??[])
         .filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn")}
-      preciseExpected={new Set((planned?.week===monday?[...planned.plans.filter(isExpectedVisit),...planned.projected]:[])
-        .filter(row=>shanghaiParts(row.startAt).date===date&&(slot==="day"||attendanceHalfDays(date,"day",row.startAt,row.endAt).includes(slot)))
-        .map(row=>row.studentId))} onPrecision={onPrecision} feeFilter={feeFilter}
+      preciseExpected={new Set(expected?.timed.map(row=>row.studentId))} onPrecision={onPrecision} feeFilter={feeFilter}
       disabled={busy||!weekData||!fees} onSaved={()=>{setFeeDay(undefined);setReload(n=>n+1);onSaved();}} onEditing={setFeeEditing}
       onPresent={(entries,studySeconds)=>void submit(entries.map(({id,visit})=>visit&&visit.revision>0?command(visit,{status:"attended",studySeconds}):
         {kind:"visit",requestId:requestId(),studentId:id,date,slot,expectedRevision:0,status:"attended",studySeconds,add:true,

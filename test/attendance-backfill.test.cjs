@@ -7,6 +7,7 @@ const {blankFields,backfillPreview,durationSeconds,parseBackfillPaste,resolveBac
 const {readClockHistory}=require("../build/attendance-clock.js");
 const {readFeeDay,readFeeView}=require("../build/course-hours.js");
 const {prepareBackfillLesson}=require("../build/learning-daily.js");
+const {readExpectedWeek}=require("../build/weekly-planning.js");
 const {readReportFacts}=require("../build/daily-report-sources.js");
 const {mondayOf,shanghaiMinute,shiftDate}=require("../build/schedule-calendar.js");
 const {captureProtection,ProtectionFiles,validateProtection}=require("../build/offline-protection.js");
@@ -106,7 +107,7 @@ test("backfill matches old learning facts, requires supplements and exposes save
   assert.throws(()=>write({...input,content:"合成课后补充"}),{code:"conflict"});
   assert.throws(()=>write({...input,content:"合成课后补充",supplement:true,attendanceRevision:2}),{code:"conflict"});
   write({...input,content:"合成课后补充",supplement:true});
-  const report=readReportFacts({m1:m1db,ops,work:work.protectionConnection()},saturday,[a],group.view(mondayOf(saturday)),group.stats(saturday,saturday),null);
+  const report=readReportFacts({m1:m1db,ops,work:work.protectionConnection()},saturday,[a],group.view(mondayOf(saturday)),group.stats(saturday,saturday),null,readExpectedWeek(operations,mondayOf(saturday)));
   assert.equal(report.candidates.filter(item=>item.ref.kind==="learning"&&item.ref.id===first.id).length,1);
   assert.equal(m1db.prepare("SELECT count(*) AS n FROM learning_records").get().n,2);
 });

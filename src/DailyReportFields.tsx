@@ -109,9 +109,9 @@ export function ReportAttendanceFields({value,stats,onChange}:{value:ReportDraft
       <button type="button" className="secondary" disabled={stats.needsReview||!Object.values(stats.values).some(row=>row.expected||row.actual)}
         onClick={()=>{
           if(Object.values(value.attendance).some(row=>row.expected||row.actual||row.rate)&&
-            !window.confirm("用当前核对后的分组建议替换已填出勤数据？"))return;
+            !window.confirm("用当前出勤统计建议替换已填数据？"))return;
           onChange({attendance:stats.values,attendanceRefs:stats.refs});
-        }}>采用分组统计建议</button>
+        }}>采用出勤统计建议</button>
     </div>}
     {(Object.keys(statFields) as (keyof typeof statFields)[]).map(key=><fieldset className="report-inline" key={key}>
       <legend>{statFields[key]}</legend>

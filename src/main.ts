@@ -14,7 +14,7 @@ import {confirmedCourseHours,readFeeDay,readFeeView,summarizeCourseHours} from "
 import {courseHoursText,courseHoursWorkbook,LocalFeePreviews,planningWorkbook,readFeeWorkbook} from "./fee-workbook";
 import {readClockHistory,readClockVisits} from "./attendance-clock";
 import { listGroupVisits } from "./group-attendance";
-import { hasStudentReferences,plannedCell,planningDay,type HandoverPreview,type PlanningWeek } from "./weekly-planning";
+import { hasStudentReferences,plannedCell,planningDay,readExpectedWeek,type HandoverPreview,type PlanningWeek } from "./weekly-planning";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { channels, type Failure, type Result, type WorkspaceInfo } from "./contracts";
 import { failure as workspaceFailure, latestM1Version, WorkspaceDatabase, WorkspaceFault, type M1Version } from "./database";
@@ -926,15 +926,12 @@ async function start(owner: string, profile: string, state: ActivationState, ope
   }));
   function getPlanningWeek(raw:unknown):PlanningWeek {
     const {store,ops}=feeStores();
-    const plans=listScheduleWeek(ops,()=>store.students(),{monday:raw});
-    const week=String(raw),dates=Array.from({length:6},(_,i)=>shiftDate(week,i+1));
-    const group=ops.groupedAttendance(),projected=ops.plannedSigninVisits(dates[0],dates[5]);
-    const allGroups=new Map(group.printRoster(dates).map(row=>[row.id,row]));
-    for(const row of listGroupVisits(ops.protectionConnection(),dates[0],dates[5]))allGroups.set(row.id,row);
+    if(typeof raw!=="string"||shanghaiMinute(raw,"00:00")===null||mondayOf(raw)!==raw)
+      throw new WorkspaceFault("invalid","请选择机构周一。");
     const types=readFeeDay(store.protectionConnection(),ops.protectionConnection(),shanghaiParts(Date.now()).date,
       store.students().map(row=>row.id)).types;
-    return {week,plans,groups:[...allGroups.values()],projected:projected.visits.filter(row=>row.source==="rule"),
-      conflicts:projected.conflicts,templateRevision:group.view(week).templateRevision,hours:ops.scheduleConfiguration().hours,types};
+    return {week:raw,...readExpectedWeek(ops,raw),templateRevision:ops.groupedAttendance().view(raw).templateRevision,
+      hours:ops.scheduleConfiguration().hours,types};
   }
   handle(channels.planningWeek,(event,week:unknown)=>invoke(event,()=>getPlanningWeek(week)));
   handle(channels.planningChange,(event,raw:unknown)=>protect(event,async()=>{
@@ -1103,7 +1100,8 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     const office=await officeArchive.list().catch(()=>null);
     const grouped=operations.groupedAttendance();
     const stores={m1:store.protectionConnection(),ops:operations.protectionConnection(),work:workLog.protectionConnection()};
-    const facts=readReportFacts(stores,date,store.students(),grouped.view(mondayOf(date)),grouped.stats(date,date),office);
+    const monday=mondayOf(date);
+    const facts=readReportFacts(stores,date,store.students(),grouped.view(monday),grouped.stats(date,date),office,readExpectedWeek(operations,monday));
     if(m1Version>=20)for(const slot of readPersonalDay(stores.m1,date).slots){
       const current=slot.history[0];
       if(current?.actualAt==null)continue;

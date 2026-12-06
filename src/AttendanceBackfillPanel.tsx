@@ -5,8 +5,8 @@ import type {Result,Student,WorkspaceApi} from "./contracts";
 import {feeLabels,hoursDisplay,type BillableVisit,type FeeDay} from "./course-hours-model";
 import type {GroupSlot,GroupView} from "./group-attendance";
 import {groupByGrade} from "./grade-groups";
-import {attendanceHalfDays,shanghaiParts} from "./schedule-calendar";
-import type {PlanningWeek} from "./weekly-planning";
+import {attendanceHalfDays} from "./schedule-calendar";
+import {expectedAttendance,type PlanningWeek} from "./weekly-planning";
 import "./attendance-backfill.css";
 
 type Draft=BackfillRow&{key:string;subject:string;supplement:boolean;touched:boolean;attendanceId?:string;learningDone?:boolean;feedback?:string;expected?:true};
@@ -33,17 +33,12 @@ export function AttendanceBackfillPanel({api,students,date,slot,week,data,planni
   const [grade,setGrade]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[pending,setPending]=useState<Work>();
   const inFlight=useRef(false),seeded=useRef(false);
   const dirty=Boolean(raw.trim()||drafts.some(row=>row.touched)||busy||pending);
-  const exactExpected=planning?[...planning.plans.filter(row=>row.status==="planned"||row.status==="confirmed"),...planning.projected]
-    .filter(row=>shanghaiParts(row.startAt).date===date&&(slot==="day"||attendanceHalfDays(date,"day",row.startAt,row.endAt).includes(slot)))
-    .map(row=>row.studentId):[];
-  const groupedExpected=planning?.groups.filter(v=>v.date===date&&v.planState==="expected"&&v.status!=="leave"&&
-    (slot==="day"||v.slot==="day"||v.slot===slot)).map(v=>v.studentId);
+  const expected=planning?expectedAttendance(planning,date,slot).students:undefined;
   useLayoutEffect(()=>{onEditing(dirty);return()=>onEditing(false);},[dirty,onEditing]);
   function initialRows(){
     if(!week||!data)return [];
     const actual=data.visits.filter(v=>inSlot(v,slot));
-    const grouped=groupedExpected??expectedBackfillStudents(week,date,slot);
-    const ids=[...new Set([...grouped,...exactExpected,...actual.map(v=>v.studentId)])];
+    const ids=[...new Set([...(expected??expectedBackfillStudents(week,date,slot)),...actual.map(v=>v.studentId)])];
     return ids.flatMap<Draft>(id=>{
       const existing=actual.filter(v=>v.studentId===id);
       return existing.length?existing.map(visit=>({...fresh(id),...fromVisit(visit),baseline:visit,attendanceId:visit.id})): [{...fresh(id),expected:true as const}];
@@ -51,8 +46,7 @@ export function AttendanceBackfillPanel({api,students,date,slot,week,data,planni
   }
   useEffect(()=>{
     if(!seeded.current&&week&&data){seeded.current=true;setDrafts(initialRows());}
-    else if(seeded.current&&groupedExpected){
-      const expected=new Set([...groupedExpected,...exactExpected]);
+    else if(seeded.current&&expected){
       setDrafts(previous=>{
         const retained=previous.filter(row=>!row.expected||row.touched||row.attendanceId||expected.has(row.studentId));
         return [...retained,...[...expected].filter(id=>!retained.some(row=>row.studentId===id))

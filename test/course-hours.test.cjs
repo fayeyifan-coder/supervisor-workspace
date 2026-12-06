@@ -378,7 +378,8 @@ test("v0.7.3: independent continuous weekend visit is counted once daily and onc
  const group=f.operations.groupedAttendance();
  const stats=group.stats(saturday,saturday);
  assert.equal(stats.count,1);
- const report=require("../build/daily-report-sources.js").reportAttendance(saturday,group.view(mondayOf(saturday)),stats);
+ const report=require("../build/daily-report-sources.js").reportAttendance(saturday,group.view(mondayOf(saturday)),stats,
+  require("../build/weekly-planning.js").readExpectedWeek(f.operations,mondayOf(saturday)));
  assert.deepEqual([report.values.am.actual,report.values.pm.actual,report.values.day.actual,report.halfDayVisits],["1","1","1",2]);
 });
 test("v0.7.3: overlapping clock and precise clocks are visible even if excluded from totals",t=>{

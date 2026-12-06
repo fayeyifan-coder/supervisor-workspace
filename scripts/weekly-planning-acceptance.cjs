@@ -6,13 +6,17 @@ const {mondayOf,shiftDate,shanghaiMinute,shanghaiParts}=require("../build/schedu
 module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
   const week=mondayOf(shanghaiParts(Date.now()).date),next=shiftDate(week,7);
   const date=shiftDate(next,1);
-  const now=shanghaiMinute(week,"09:00");
-  const setClock=async()=>{await main("Date.now=()=>"+now+";true");await ui("Date.now=()=>"+now+";window.confirm=()=>true;true");};
+  const setClock=async(now=shanghaiMinute(week,"09:00"))=>{
+    await main("Date.now=()=>"+now+";true");await ui("Date.now=()=>"+now+";window.confirm=()=>true;true");
+  };
   const result=async(name,...args)=>ok(await api(name,...args));
   const create=alias=>result("createStudent",{id:randomUUID(),alias,grade:"七年级",subjects:"数学",goal:"",notes:""});
   const fill=(selector,value)=>ui(`(()=>{const x=document.querySelector(${JSON.stringify(selector)});
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(x,${JSON.stringify(value)});
     x.dispatchEvent(new Event("input",{bubbles:true}));return true;})()`);
+  const setDate=(selector,date)=>ui(`(()=>{const x=document.querySelector(${JSON.stringify(selector)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(x,${JSON.stringify(date)});
+    x.dispatchEvent(new Event('input',{bubbles:true}));x.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
   const shot=async(name,selector)=>{
     const window=E+".BrowserWindow.getAllWindows()[0]";
     await main(window+".setSize(1440,980);true");
@@ -40,7 +44,7 @@ module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
   await wait(()=>ui("document.querySelector('.unified-planning [role=status]')?.textContent.includes('已保存')"),"planning confirmation");
   await shot("weekly-planning.png",panel);
   await click("到课登记",".group-attendance-head button");
-  await ui(`(()=>{const x=document.querySelector('.group-filter input[type=date]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(x,${JSON.stringify(date)});x.dispatchEvent(new Event('input',{bubbles:true}));x.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
+  await setDate(".group-filter input[type=date]",date);
   await wait(()=>ui("Array.from(document.querySelectorAll('.course-table tbody th')).some(x=>x.textContent.includes('合成排课甲')&&x.textContent.includes('预计'))"),"ungenerated fixed roster on Today");
   await wait(()=>ui("Array.from(document.querySelectorAll('.course-table tbody th')).some(x=>x.textContent.includes('合成排课乙')&&x.textContent.includes('预计'))"),"precise-only student on Today");
   await click("学生档案",".workspace-primary button");
@@ -54,8 +58,20 @@ module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
   await ui("document.querySelector("+JSON.stringify(choices)+").click();true");
   await ui(`(()=>{const x=document.querySelector('${handover} select');x.value='transfer';x.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
   await ui(`(()=>{const x=document.querySelector('${handover} textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(x,'合成交接');x.dispatchEvent(new Event('input',{bubbles:true}));return true;})()`);
+  await main(`(()=>{const ipc=${E}.ipcMain,key="planning:change",action=ipc._invokeHandlers.get(key);
+    globalThis.handoverRequests=[];ipc.removeHandler(key);
+    ipc.handle(key,async(event,input)=>{
+      if(input.kind==="cancel")handoverRequests.push(input.requestId);
+      const reply=await action(event,input);
+      return input.kind==="cancel"&&handoverRequests.length===1&&reply.ok?
+        {ok:false,code:"unknown",message:"合成交接回执待核对"}:reply;
+    });return true;})()`);
   await click("保存跟进状态",handover+" button");
+  await wait(()=>ui("document.querySelector('.student-records:not([hidden])')!==null&&document.body.textContent.includes('合成交接回执待核对')"),"handover unknown receipt");
+  assert.equal((await result("studentLifecycle",b.id)).status,"active");
+  await click("重试原交接请求",handover+" button");
   await wait(async()=>(await result("studentLifecycle",b.id)).status==="archived","selected handover completed");
+  assert(await main("handoverRequests.length===2&&handoverRequests[0]===handoverRequests[1]"));
   const rows=(await result("planningWeek",next)).plans.filter(row=>row.studentId===b.id);
   assert.equal(rows.filter(row=>row.status==="cancelled").length,1);
   assert.equal(rows.filter(row=>row.status==="planned").length,1);
@@ -64,5 +80,41 @@ module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
   await setClock();
   assert.equal((await result("studentLifecycle",b.id)).status,"archived");
   assert.equal((await result("planningWeek",next)).plans.filter(row=>row.studentId===b.id).length,2);
-  return {twoSessions:true,todayExpected:true,handoverPreview:true,selectiveCancellation:true,restart:true};
+  const saturday=shiftDate(next,5);
+  const c=await create("合成周末乙"),d=await create("合成周末丙");
+  ok((await result("changeGroupedAttendance",[{kind:"template",requestId:randomUUID(),expectedRevision:1,effectiveWeek:next,
+    roster:{tue:[a.id],wed:[],thu:[],fri:[],"sat-am":[a.id],"sat-pm":[],"sun-am":[],"sun-pm":[]}}]))[0]);
+  for(const student of [c,d])await result("planningChange",{kind:"save",input:{id:randomUUID(),studentId:student.id,requestId:randomUUID(),
+    expectedRevision:0,startAt:shanghaiMinute(saturday,"09:00"),endAt:shanghaiMinute(saturday,"11:00"),kind:"regular"}});
+  await reopen();
+  await setClock(shanghaiMinute(saturday,"19:00"));
+  const names=[a,c,d].map(student=>student.alias);
+  const allNames=(selector)=>ui("("+JSON.stringify(names)+").every(name=>Array.from(document.querySelectorAll("+
+    JSON.stringify(selector)+")).some(x=>x.textContent.includes(name)))");
+  await click("今日到课",".workspace-primary button");
+  await setDate(".group-filter input[type=date]",saturday);
+  await click("统一排课",".group-attendance-head button");
+  await wait(()=>ui("document.querySelector('.planning-table tfoot td:nth-child(6)')?.textContent.includes('上午 3')"),"weekly Saturday expectation");
+  await click("到课登记",".group-attendance-head button");
+  await wait(()=>allNames(".group-work p"),"all three expected in Today roster");
+  await click("集中补录",".group-attendance-head button");
+  await wait(()=>allNames(".attendance-backfill tbody tr[data-backfill-row] th"),"all three expected in backfill");
+  assert.equal(await ui("document.querySelectorAll('.attendance-backfill tbody tr[data-backfill-row]').length"),3);
+  const before=(await result("reportFacts",saturday)).statistics;
+  assert.equal(before.values.am.expected,"3");
+  assert.equal(before.values.am.actual,"");
+  for(const student of [a,c,d]){
+    await result("attendanceClock",{kind:"correction",id:randomUUID(),studentId:student.id,date:saturday,requestId:randomUUID(),expectedRevision:0,
+      inAt:shanghaiMinute(saturday,"09:00"),outAt:shanghaiMinute(saturday,"11:00"),reason:"合成真实时段登记"});
+    assert.equal((await result("feeView",student.id)).entries.length,0);
+  }
+  await click("每日日报",".workspace-primary button");
+  await setDate(".daily-report header input[type=date]",saturday);
+  await click("刷新当天事实",".daily-report button");
+  await wait(()=>ui("document.querySelector('.report-stat-grid')?.textContent.includes('应到 3 · 实到 3 · 100%')"),"report attendance preview");
+  assert.deepEqual((await result("reportFacts",saturday)).statistics.values.day,{expected:"3",actual:"3",rate:"100%"});
+  await ui("document.querySelector('.report-stat-grid').closest('details').open=true;true");
+  await shot("weekend-report.png",".report-stat-grid");
+  return {twoSessions:true,todayExpected:true,handoverPreview:true,selectiveCancellation:true,restart:true,
+    handoverUnknownKeepsRequest:true,sharedWeekendRoster:true,weekendExpected:3,weekendActual:3,weekendRate:"100%",automaticCharges:0};
 };

@@ -8,11 +8,12 @@ const {WorkspaceDatabase}=require("../build/database.js");
 const {newReportDraft,newReportSlot,renderReportBody,useReportStructure,reportSummaryDraft}=require("../build/daily-report-model.js");
 const {readReportDay,listReportDays,lastReportOfType,reportStudentReferences,verifyReportStructure,
  listReportReferences,readReportReference}=require("../build/daily-report.js");
+const {readExpectedWeek,expectedAttendance,planningDay}=require("../build/weekly-planning.js");
 const {readReportFacts,reportAttendance,recentReportLearning}=require("../build/daily-report-sources.js");
 const {captureProtection,prepareProtectionRestore,ProtectionFiles,validateProtection}=require("../build/offline-protection.js");
 const {businessExportDocument,businessExportPayload}=require("../build/business-export.js");
 const {blankRoster}=require("../build/group-attendance.js");
-const {shanghaiMinute}=require("../build/schedule-calendar.js");
+const {shanghaiMinute,shiftDate}=require("../build/schedule-calendar.js");
 const {readSopWeek}=require("../build/sop.js");
 const {emptySopDefinition}=require("../build/sop-model.js");
 
@@ -121,7 +122,7 @@ test("sources are selected by institution date and attendance estimates flag tem
  const student=alias=>f.m1.createStudent({id:randomUUID(),alias,grade:"七年级",subjects:"数学",goal:"",notes:""});
  const a=student("合成到课甲"),b=student("合成临时乙");
  const group=f.operations.groupedAttendance(),roster=blankRoster();
- assert.equal(reportAttendance(sat,group.view(week),group.stats(sat,sat)).values.am.expected,"");
+ assert.equal(reportAttendance(sat,group.view(week),group.stats(sat,sat),readExpectedWeek(f.operations,week)).values.am.expected,"");
  roster["sat-am"]=[a.id];roster["sat-pm"]=[a.id];
  group.apply(request("template",{expectedRevision:0,effectiveWeek:week,roster}));group.apply(request("enable",{week}));
  const def={...emptySopDefinition(),id:randomUUID(),day:5,enabled:true,title:"合成已完成 SOP"};
@@ -130,7 +131,7 @@ test("sources are selected by institution date and attendance estimates flag tem
  now=shanghaiMinute(sat,"19:00");
  const modify=(v,changes)=>group.apply(request("visit",{studentId:v.studentId,date:sat,slot:v.slot,expectedRevision:v.revision,...changes}));
  const dayRows=group.view(week).visits.filter(v=>v.date===sat);
- assert.equal(reportAttendance(sat,group.view(week),group.stats(sat,sat)).values.am.actual,"");
+ assert.equal(reportAttendance(sat,group.view(week),group.stats(sat,sat),readExpectedWeek(f.operations,week)).values.am.actual,"");
  for(const v of dayRows)modify(v,{status:"attended"});
  modify({studentId:b.id,slot:"am",revision:0},{status:"attended",add:true});
  const [task]=readSopWeek(db.m1,week).tasks;
@@ -143,7 +144,7 @@ test("sources are selected by institution date and attendance estimates flag tem
   tags:[],problem:"",intervention:"合成步骤提醒",next:"",source:"other",attendanceId:null,taskId:null,priorTaskId:null,planning:null});
  const office={entries:[{integrity:"ok",record:{status:"generated",kind:"weekly",id:randomUUID(),sha256:"a".repeat(64),
   createdAt:new Date(now).toISOString(),sources:[{studentId:a.id}]}}]};
- const result=readReportFacts(db,sat,f.m1.students(),group.view(week),group.stats(sat,sat),office);
+ const result=readReportFacts(db,sat,f.m1.students(),group.view(week),group.stats(sat,sat),office,readExpectedWeek(f.operations,week));
  assert.deepEqual(result.statistics.values,{
   am:{expected:"1",actual:"2",rate:""},pm:{expected:"1",actual:"1",rate:"100%"},day:{expected:"1",actual:"2",rate:""},
  });
@@ -252,4 +253,60 @@ test("handover and company originals never become personal reports or student re
  const report=businessExportDocument(bytes,false);
  assert.equal(report.tables.length,50);
  assert(report.tables.find(row=>row.table==="daily_report_references").rows.every(row=>row.body===raw));
+});
+
+test("weekend report counts fixed and precise expected students once, with distinct half-day and daily totals",t=>{
+ let now=shanghaiMinute(week,"09:00");t.mock.method(Date,"now",()=>now);
+ const f=exportFixture(t,0,21), db=stores(f),group=f.operations.groupedAttendance(), roster=blankRoster();
+ const add=alias=>f.m1.createStudent({id:randomUUID(),alias,grade:"七年级",subjects:"数学",goal:"",notes:""});
+ const [fixed,first,second,leave,cancelled]=["合成固定","合成精确甲","合成精确乙","合成请假","合成取消"].map(add);
+ roster["sat-am"]=[fixed.id,leave.id];roster["sat-pm"]=[fixed.id];
+ group.apply(request("template",{expectedRevision:0,effectiveWeek:week,roster}));
+ group.apply(request("enable",{week}));
+ const record=(visit,changes)=>group.apply(request("visit",{studentId:visit.studentId,date:sat,slot:visit.slot,expectedRevision:visit.revision,...changes}));
+ record(group.view(week).visits.find(v=>v.studentId===leave.id),{status:"leave"});
+ const plans=[first,second,cancelled].map(student=>f.operations.saveAttendancePlan(request(undefined,{
+  id:randomUUID(),studentId:student.id,expectedRevision:0,startAt:shanghaiMinute(sat,"09:00"),endAt:shanghaiMinute(sat,"11:00")
+ })));
+ f.operations.recordAttendance(request(undefined,{id:plans[2].id,studentId:cancelled.id,expectedRevision:1,action:"cancel",reason:"合成取消"}));
+ const read=()=>readExpectedWeek(f.operations,week);
+ const facts=()=>readReportFacts(db,sat,f.m1.students(),group.view(week),group.stats(sat,sat),null,read());
+ assert.equal(facts().statistics.values.am.expected,"3");
+ group.apply(request("plan",{studentId:first.id,date:sat,slot:"am",expectedRevision:0,expectedTemplateRevision:1,include:true}));
+ assert.deepEqual(expectedAttendance(read(),sat,"am").students,new Set([fixed.id,first.id,second.id]));
+ const summary=planningDay({...read(),week,hours:f.operations.scheduleConfiguration().hours,templateRevision:1,types:{}},
+   sat,f.m1.students().map(row=>row.id));
+ assert.deepEqual([summary.am,summary.pm,summary.total],[3,1,3]);
+ now=shanghaiMinute(sat,"19:00");
+ for(const [i,student] of [first,second].entries()){
+  f.operations.recordAttendance(request(undefined,{id:plans[i].id,studentId:student.id,expectedRevision:1,
+    action:"checkIn",at:shanghaiMinute(sat,"09:00")}));
+  f.operations.recordAttendance(request(undefined,{id:plans[i].id,studentId:student.id,expectedRevision:2,
+    action:"checkOut",at:shanghaiMinute(sat,"11:00")}));
+ }
+ for(const v of group.view(week).visits.filter(v=>v.studentId===fixed.id))record(v,{status:"attended"});
+ const conflict=group.view(week).conflicts.find(v=>v.studentId===first.id&&v.phase==="actual");
+ assert.equal(conflict,undefined,"a pending group does not add an independent actual visit");
+ assert.deepEqual(facts().statistics.values,{am:{expected:"3",actual:"3",rate:"100%"},
+  pm:{expected:"1",actual:"1",rate:"100%"},day:{expected:"3",actual:"3",rate:"100%"}});
+ assert.equal(facts().statistics.halfDayVisits,4);
+});
+
+test("unmaterialized cycle expectations stay visible after the scheduled hour without writing attendance",t=>{
+ let now=shanghaiMinute(week,"09:00");t.mock.method(Date,"now",()=>now);
+ const f=exportFixture(t,0,21),db=stores(f),group=f.operations.groupedAttendance();
+ const student=f.m1.createStudent({id:randomUUID(),alias:"合成周期学生",grade:"七年级",subjects:"数学",goal:"",notes:""});
+ f.operations.changeCycleSchedule(request(undefined,{action:"rule",id:randomUUID(),studentId:student.id,expectedRevision:0,definition:{
+  kind:"long_term",startsOn:sat,endsOn:null,paused:false,slots:[{id:randomUUID(),day:6,start:"09:00",end:"10:00"}]}}));
+ now=shanghaiMinute(sat,"19:00");
+ const read=()=>readExpectedWeek(f.operations,week);
+ assert.deepEqual(expectedAttendance(read(),sat,"am").students,new Set([student.id]));
+ assert.equal(reportAttendance(sat,group.view(week),group.stats(sat,sat),read()).values.am.expected,"1");
+ assert.equal(db.ops.prepare("SELECT count(*) AS n FROM attendance_plans").get().n,0);
+ assert.equal(group.stats(sat,sat).count,0);
+ const future=shiftDate(sat,7);
+ f.operations.changeCycleSchedule({action:"generate",from:future,to:future});
+ const stored=f.operations.listAttendancePlans(shanghaiMinute(future,"00:00"),shanghaiMinute(shiftDate(future,1),"00:00"))[0];
+ f.operations.recordAttendance(request(undefined,{id:stored.id,studentId:student.id,expectedRevision:1,action:"leave",reason:"合成请假"}));
+ assert.equal(expectedAttendance(readExpectedWeek(f.operations,shiftDate(week,7)),future,"am").students.size,0);
 });
