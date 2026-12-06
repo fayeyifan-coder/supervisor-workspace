@@ -16,7 +16,7 @@ module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
   const shot=async(name,selector)=>{
     const window=E+".BrowserWindow.getAllWindows()[0]";
     await main(window+".setSize(1440,980);true");
-    await ui("document.querySelector("+JSON.stringify(selector)+").scrollIntoView({block:'start'});true");
+    await ui("document.querySelector("+JSON.stringify(selector)+").scrollIntoView({block:'start'});window.scrollBy(0,-120);true");
     await main(window+'.capturePage().then(i=>process.mainModule.require("node:fs").writeFileSync('+
       JSON.stringify(join(output,name))+',i.toPNG())).then(()=>true)');
   };

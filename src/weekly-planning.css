@@ -10,4 +10,8 @@
 .planning-table small { display: block; }
 .planning-table :is(th,td) { vertical-align: top; }
 .planning-day { display: grid; gap: 5px; }
-.planning-handover-list { max-height: 280px; overflow-y: auto; }
+.planning-handover-list { max-height: 280px; overflow: auto; margin-block: 0.75rem; }
+.planning-handover-list label { display: flex; align-items: center; gap: 0.65rem; min-height: 2rem; }
+.student-records .planning-handover-list input[type="checkbox"] {
+  flex: none; width: 1rem; height: 1rem; min-height: 0; padding: 0; margin: 0;
+}
