@@ -34,13 +34,16 @@ function backfillDetails(raw:unknown):ClockBackfill{
     typeof value.original!=="string"||value.original.length>2000||value.original.includes("\0"))return invalid("补录的时长或粘贴原文无效。");
   return {studySeconds:value.studySeconds,nonBillableMs:value.nonBillableMs,original:value.original};
 }
-function visibleVisit(visit:ClockVisit):ClockVisit{
-  if(!visit.reason.startsWith(backfillMarker))return visit;
+function recordedBackfill(value:string) {
+  if(!value.startsWith(backfillMarker))return undefined;
   try {
-    const {reason,details}=JSON.parse(visit.reason.slice(backfillMarker.length));
-    if(typeof reason==="string")return {...visit,reason,backfill:backfillDetails(details)};
+    const {reason,details,inherited}=JSON.parse(value.slice(backfillMarker.length));
+    if(typeof reason==="string")return {reason,details:backfillDetails(details),inherited:inherited===true};
   }catch{/* An ordinary historic note may begin with these characters. */}
-  return visit;
+}
+function visibleVisit(visit:ClockVisit):ClockVisit{
+  const payload=recordedBackfill(visit.reason);
+  return payload?{...visit,reason:payload.reason,backfill:payload.details}:visit;
 }
 export function clockAvailable(db: DatabaseSync) {
   return Number(db.prepare("PRAGMA user_version").get()?.user_version) >= 5;
@@ -70,14 +73,19 @@ export function clockChange(db: DatabaseSync, raw: unknown, studentIds: Readonly
   if(typeof reason!=="string"||reason.length>500||reason.includes("\0")||
     ((change.kind==="correction"||change.kind==="cancel")&&!reason.trim()))return invalid("请填写更正或撤销原因。");
   if(reason.trim().startsWith(backfillMarker))return invalid("更正原因包含保留前缀，请重新填写。");
-  const backfill=change.kind==="correction"&&change.backfill!==undefined?backfillDetails(change.backfill):undefined;
-  const storedReason=backfill?backfillMarker+JSON.stringify({reason:reason.trim(),details:backfill}):reason.trim();
-  const normalized={kind:change.kind,requestId:change.requestId,id:change.id,studentId:change.studentId,date:change.date,
-    expectedRevision:change.expectedRevision,reason:storedReason,...(change.kind==="correction"?{inAt:change.inAt,outAt:change.outAt}:{})};
-  const digest=createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+  const supplied=change.kind==="correction"&&change.backfill!==undefined?backfillDetails(change.backfill):undefined;
+  const requestReason=supplied?backfillMarker+JSON.stringify({reason:reason.trim(),details:supplied}):reason.trim();
+  const digestFor=(storedReason:string)=>createHash("sha256").update(JSON.stringify({
+    kind:change.kind,requestId:change.requestId,id:change.id,studentId:change.studentId,date:change.date,
+    expectedRevision:change.expectedRevision,reason:storedReason,...(change.kind==="correction"?{inAt:change.inAt,outAt:change.outAt}:{}),
+  })).digest("hex");
   const receipt=db.prepare("SELECT "+columns+",request_sha256 FROM attendance_clock_events WHERE request_id=?").get(change.requestId);
   if(receipt){
-    if(receipt.request_sha256!==digest)return conflict("相同请求已使用不同内容保存。");
+    const historyReason=String(receipt.reason);
+    const payload=recordedBackfill(historyReason);
+    // Replay inherited details from the committed receipt, never from a newer revision.
+    const reasonForReplay=payload?.inherited&&!supplied&&payload.reason===requestReason?historyReason:requestReason;
+    if(receipt.request_sha256!==digestFor(reasonForReplay))return conflict("相同请求已使用不同内容保存。");
     const {request_sha256:_,...row}=receipt;
     return visibleVisit(asVisit(row));
   }
@@ -93,9 +101,12 @@ export function clockChange(db: DatabaseSync, raw: unknown, studentIds: Readonly
   const outAt=change.kind==="departure"?now:change.kind==="correction"?change.outAt:prior?.outAt??null;
   if(!validStamp(inAt,change.date)||(outAt!==null&&(!validStamp(outAt,change.date)||outAt<inAt))||
     (change.kind!=="cancel"&&(inAt>now||outAt!==null&&outAt>now)))return invalid("请登记当日真实时间，离校不得早于到校或晚于当前时间。");
-  if(backfill){
-    if(outAt===null||outAt<=inAt||(backfill.studySeconds??0)*1000>outAt-inAt||(backfill.nonBillableMs??0)>outAt-inAt)
-      return invalid("集中补录须核对完整时间，学习和不计费时长不能超过在校时长。");
+  const inherited=change.kind==="correction"&&!supplied&&prior?recordedBackfill(prior.reason)?.details:undefined;
+  const backfill=supplied??inherited;
+  if(backfill&&(outAt===null||outAt<=inAt||(backfill.studySeconds??0)*1000>outAt-inAt||(backfill.nonBillableMs??0)>outAt-inAt))
+    return invalid(inherited?"更正后的在校时间无法容纳原学习或不计费时长。请核对时间，或在集中补录中明确更正时长。":
+      "集中补录须核对完整时间，学习和不计费时长不能超过在校时长。");
+  if(supplied){
     const groups=db.prepare(`SELECT slot,attendance_status AS status,check_in_at AS start,check_out_at AS end
       FROM attendance_group_visits WHERE student_id=? AND visit_on=? AND plan_state<>'withdrawn' AND attendance_status<>'pending'`)
       .all(change.studentId,change.date);
@@ -113,10 +124,11 @@ export function clockChange(db: DatabaseSync, raw: unknown, studentIds: Readonly
     if(precise.some(p=>overlap(inAt,outAt,Number(p.start),p.end===null?null:Number(p.end))))
       return conflict("已有重叠的精确签到。请使用原精确记录，或先核对两条记录的时间。");
   }
+  const storedReason=inherited?backfillMarker+JSON.stringify({reason:requestReason,details:inherited,inherited:true}):requestReason;
   const visit={id:change.id,studentId:change.studentId,date:change.date,revision:change.expectedRevision+1,
     inAt,outAt,cancelled:change.kind==="cancel",reason:storedReason,savedAt:now};
   db.prepare("INSERT INTO attendance_clock_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(visit.id,visit.revision,visit.studentId,visit.date,
-    change.requestId,digest,change.kind,visit.inAt,visit.outAt,Number(visit.cancelled),visit.reason,visit.savedAt);
+    change.requestId,digestFor(storedReason),change.kind,visit.inAt,visit.outAt,Number(visit.cancelled),visit.reason,visit.savedAt);
   return visibleVisit(visit);
 }
 export function verifyClockEvents(db: DatabaseSync, studentIds: ReadonlySet<string>) {
@@ -127,6 +139,8 @@ export function verifyClockEvents(db: DatabaseSync, studentIds: ReadonlySet<stri
     const value=asVisit(row);
     const old=prior?.id===value.id?prior:undefined;
     const action=String(row.action) as ClockChange["kind"];
+    const payload=recordedBackfill(value.reason);
+    const inherited=payload?.inherited===true;
     const reconstructed={kind:action,requestId:row.request_id,id:value.id,studentId:value.studentId,date:value.date,expectedRevision:value.revision-1,
       reason:value.reason,...(action==="correction"?{inAt:value.inAt,outAt:value.outAt}:{})};
     const digest=createHash("sha256").update(JSON.stringify(reconstructed)).digest("hex");
@@ -134,6 +148,9 @@ export function verifyClockEvents(db: DatabaseSync, studentIds: ReadonlySet<stri
       !validStamp(value.inAt,value.date)||value.outAt!==null&&(!validStamp(value.outAt,value.date)||value.outAt<value.inAt)||
       value.revision!==(old?.revision??0)+1||old&&(old.cancelled||old.studentId!==value.studentId||old.date!==value.date)||
       value.cancelled!==(action==="cancel")||
+      inherited&&(action!=="correction"||!old||JSON.stringify(payload!.details)!==JSON.stringify(recordedBackfill(old.reason)?.details)||
+        value.outAt===null||value.outAt<=value.inAt||(payload!.details.studySeconds??0)*1000>value.outAt-value.inAt||
+        (payload!.details.nonBillableMs??0)>value.outAt-value.inAt)||
       action==="arrival"&&(old||value.inAt!==value.savedAt||value.outAt!==null)||
       action==="departure"&&(!old||old.outAt!==null||old.inAt!==value.inAt||value.outAt!==value.savedAt)||
       action==="cancel"&&(!old||old.inAt!==value.inAt||old.outAt!==value.outAt))fail();

@@ -139,3 +139,47 @@ test("backfill correction retains the old charge and snapshot restoration preser
     assert.equal(history[1].revision,1);
   }finally{db.close();}
 });
+
+test("ordinary clock corrections inherit the original backfill fields without changing the charge or request identity",async t=>{
+  const {a,clock,m1db,ops,operations,fee,day,stores,dir}=fixture(t);
+  const opening=shiftDate(saturday,-1);
+  fee({kind:"term",studentId:a.id,requestId:randomUUID(),expectedRevision:0,type:"package",effectiveOn:opening,expiresOn:null,
+    opening:{date:opening,quantityMs:100*hour},note:"合成期初"});
+  const details={studySeconds:10800,nonBillableMs:1800000,original:"合成原文\n第二行"};
+  const original=operations.saveAttendanceClock(clock(a,"08:00","12:00",{backfill:details}));
+  fee({kind:"charge",studentId:a.id,requestId:randomUUID(),date:saturday,basis:{kind:"clock",id:original.id,revision:1},
+    quantityMs:3.5*hour,nonBillableMs:details.nonBillableMs,reason:"合成休息扣除"});
+  const edit=clock(a,"08:30","12:00",{id:original.id,expectedRevision:1,reason:"合成普通更正",backfill:undefined});
+  for(const outAt of [at("10:30"),null])
+    assert.throws(()=>operations.saveAttendanceClock({...edit,outAt}),{code:"invalid",message:/原.*时长/});
+  assert.equal(readClockHistory(ops,saturday).length,1);
+  const amended=operations.saveAttendanceClock(edit);
+  assert.deepEqual(amended.backfill,details);
+  assert.deepEqual(operations.saveAttendanceClock(edit),amended);
+  assert.throws(()=>operations.saveAttendanceClock({...edit,outAt:at("11:45")}),{code:"conflict"});
+  assert.equal(readFeeView(m1db,a.id).remainingMs,96.5*hour);
+  assert.equal(day().visits[0].status,"review");
+  const snapshot=captureProtection(stores,"0.7.3",2,21);
+  const native=new ProtectionFiles(join(__dirname,"..","build","recovery-io.exe"));
+  const restored=await native.restore(dir,snapshot);
+  const db=new DatabaseSync(join(restored.location,"recovery","operations.sqlite3"),{readOnly:true});
+  try{
+    assert.deepEqual(readClockHistory(db,saturday).sort((a,b)=>b.revision-a.revision).map(row=>[row.revision,row.backfill]),[[2,details],[1,details]]);
+  }finally{db.close();}
+});
+
+test("Chinese attendance shorthand keeps reliable time and duration suggestions and leaves ambiguity for review",()=>{
+  const [leave]=parseBackfillPaste("合成学生 下午四点走，来了两个半小时，学习了五十分钟");
+  assert.deepEqual([leave.end,durationSeconds(leave.onsite),durationSeconds(leave.study),leave.unclear],["16:00",9000,3000,false]);
+  const [half]=parseBackfillPaste("合成学生下午4点半才离校 来了2小时");
+  assert.deepEqual([half.name,half.end,durationSeconds(half.onsite)],["合成学生","16:30",7200]);
+  const [end]=parseBackfillPaste("合成学生 17:00走了 待了两小时");
+  assert.deepEqual([end.end,durationSeconds(end.onsite)],["17:00",7200]);
+  assert.equal(parseBackfillPaste("合成学生 16:00走 来了2小时左右")[0].onsite,"");
+  for(const note of ["四点走","晚上十二点半离校","几点走 来了几小时","计划下午四点半离校","下午四点还没走","下午四点或者五点走"]){
+    const [row]=parseBackfillPaste("合成学生 "+note);
+    assert.equal(row.end,"",note);
+    assert.equal(row.unclear,true,note);
+    assert.equal(row.original,"合成学生 "+note);
+  }
+});

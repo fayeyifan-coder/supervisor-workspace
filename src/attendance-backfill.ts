@@ -20,8 +20,20 @@ export type BackfillPreview = { kind: "missing" | "conflict"; message: string; t
 export const blankFields:BackfillFields={start:"",end:"",onsite:"",study:"",nonBillable:"",content:""};
 export const normalizeName=(name:string)=>name.normalize("NFKC").trim().replace(/\s+/g,"");
 
+const chineseDigits="零一二三四五六七八九";
+const chineseNumber="[〇零一二两三四五六七八九十]{1,3}";
+function decimalNumber(value:string):string {
+  const digits=value.replace(/[〇两]/g,c=>c==="〇"?"零":"二");
+  if(digits.length===1&&digits!=="十")return String(chineseDigits.indexOf(digits));
+  const [tens,ones,...rest]=digits.split("十");
+  return rest.length||ones===undefined||tens.length>1||ones.length>1||tens==="零"||ones==="零"?value:
+    String((tens?chineseDigits.indexOf(tens):1)*10+(ones?chineseDigits.indexOf(ones):0));
+}
+
 export function durationSeconds(raw:string):number|null {
-  const value=raw.normalize("NFKC").trim().replace(/\s+/g,"");
+  const value=raw.normalize("NFKC").trim().replace(/\s+/g,"")
+    .replace(new RegExp(chineseNumber,"g"),decimalNumber)
+    .replace(/^(\d+)(?:个?半小时|小时半)$/,"$1小时30分").replace(/^半小时$/,"30分").replace(/个(?=小时)/g,"");
   if(!value)return null;
   const hm=/^(\d{1,2})(?:小时|时)(?:(\d{1,2})(?:分钟|分))?$/.exec(value);
   const min=/^(\d{1,4})(?:分钟|分)$/.exec(value);
@@ -113,31 +125,55 @@ const tableNames:Record<string,keyof BackfillFields|"name"|"statedDate">={
   学习时长:"study",实际学习时长:"study",不计费时长:"nonBillable",学习内容:"content",督学事项:"content",学习内容及督学事项:"content",
 };
 const timeText="[0-2]?\\d:[0-5]\\d(?::[0-5]\\d)?";
-const qtyText="\\d+(?:\\.\\d+)?\\s*(?:小时|时)(?:\\s*[0-5]?\\d\\s*(?:分钟|分))?|\\d+\\s*(?:分钟|分)";
+const numeral="(?:\\d{1,4}|"+chineseNumber+")";
+const qtyText=numeral+"\\s*(?:个?半小时|小时半)|半小时|(?:\\d+(?:\\.\\d+)?|"+chineseNumber+
+  ")\\s*个?(?:小时|时)(?:\\s*"+numeral+"\\s*(?:分钟|分))?|"+numeral+"\\s*(?:分钟|分)";
+const spokenClock=new RegExp("(上午|下午|晚上|中午|凌晨)?\\s*("+numeral+")(?:点钟?|时|時)(?:\\s*(半|一刻|三刻|"+numeral+"分?))?","g");
 const fullDate=/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]/;
 function natural(original:string):PastedAttendance{
   let text=original.normalize("NFKC").trim();
   const statedDate=fullDate.exec(text)?.[0]??"";
   if(statedDate)text=text.replace(statedDate,"").trim();
-  const name=/^[^\s:：,，;；\d]+/.exec(text)?.[0]??"";
+  const name=/^[^\s:：,，;；\d]+?(?=$|[\s:：,，;；\d]|(?:上午|下午|晚上|中午|凌晨)\s*[零〇一二两三四五六七八九十\d])/.exec(text)?.[0]??"";
   text=text.slice(name.length).replace(/^[\s:：,，;；]+/,"");
   let unclear=false;
-  text=text.replace(/(上午|下午|晚上|中午)\s*(\d{1,2})(:[0-5]\d(?::[0-5]\d)?)/g,(original,half:string,rawHours:string,minutes:string)=>{
+  const uncertainTime=/(?:几点|几小时|还没(?:走|到)|没到校|未到校|未离校|尚未(?:到|走)|(?:计划|预计|打算|大约|大概|可能).*(?:点|:\d)|(?:点|:\d{2}).*(?:或者|或是|左右|以后|之前))/;
+  const timeUncertain=uncertainTime.test(text);
+  if(!timeUncertain)text=text.replace(spokenClock,(part,half:string|undefined,rawHour:string,rawMinute:string|undefined)=>{
+    const numeric=(raw:string)=>Number(/^\d+$/.test(raw)?raw:decimalNumber(raw));
+    const hours=numeric(rawHour);
+    const minutes=rawMinute==="半"?30:rawMinute==="一刻"?15:rawMinute==="三刻"?45:rawMinute?numeric(rawMinute.replace(/分$/,"")):0;
+    if(!(hours>=0&&hours<=23&&minutes>=0&&minutes<60)||!half&&hours>=1&&hours<=12){
+      unclear=true;return "［"+part+"］";
+    }
+    return (half??"")+hours+":"+String(minutes).padStart(2,"0");
+  }).replace(/(上午|下午|晚上|中午|凌晨)\s*(\d{1,2})(:[0-5]\d(?::[0-5]\d)?)/g,(part,half:string,rawHours:string,minutes:string)=>{
     const hours=Number(rawHours);
-    const ambiguous=hours===0||hours>23||half==="上午"&&hours>=12||half==="晚上"&&hours===12||
-      half==="中午"&&hours!==1&&(hours<11||hours>13);
-    if(ambiguous){unclear=true;return "［"+original+"］";}
-    const addTwelve=half==="中午"?hours===1:half!=="上午"&&hours<12;
+    const ambiguous=hours>23||hours===0&&half!=="凌晨"||half==="凌晨"&&hours>6||half==="上午"&&hours>=12||
+      half==="晚上"&&hours===12||half==="中午"&&hours!==1&&(hours<11||hours>13);
+    if(ambiguous){unclear=true;return "［"+part+"］";}
+    const addTwelve=half==="中午"?hours===1:(half==="下午"||half==="晚上")&&hours<12;
     return String(addTwelve?hours+12:hours)+minutes;
   });
+  if(timeUncertain)unclear=true;
   const take=(pattern:RegExp)=>{const match=pattern.exec(text);if(match)text=text.replace(match[0]," ");return match;};
-  const range=take(new RegExp("("+timeText+")\\s*(?:[-—–~至到])\\s*("+timeText+")"));
-  const clock=(label:string)=>take(new RegExp("(?:("+timeText+")\\s*(?:"+label+")|(?:"+label+")\\s*[:：]?\\s*("+timeText+"))"));
-  const a=range?null:clock("实际到校|到校|到课|签到"),b=range?null:clock("实际离校|离校|签退");
-  const duration=(label:string)=>take(new RegExp("(?:"+label+")\\s*[:：]?\\s*("+qtyText+")"))?.[1]??"";
+  const range=timeUncertain?null:take(new RegExp("("+timeText+")\\s*(?:[-—–~至到])\\s*("+timeText+")"));
+  const clock=(label:string)=>take(new RegExp("(?:("+timeText+")\\s*(?:才|就|已经)?\\s*(?:"+label+")|(?:"+label+")\\s*[:：]?\\s*("+timeText+"))"));
+  const a=range||timeUncertain?null:clock("实际到校|到校|到课|签到"),
+    b=range||timeUncertain?null:clock("实际离校|离校|签退|离开|走了|走(?!读|访|神)");
+  const duration=(label:string)=>{
+    const match=new RegExp("(?:"+label+")\\s*[:：]?\\s*("+qtyText+")").exec(text);
+    if(!match)return "";
+    if(/^\s*(?:左右|多|以上|以下|不到|或者|或是)/.test(text.slice(match.index+match[0].length))){
+      unclear=true;
+      return "";
+    }
+    text=text.replace(match[0]," ");
+    return match[1];
+  };
   const study=duration("实际学习时长|学习时长|实际学习|学习了"),nonBillable=duration("不计费时长|不计费|免计费");
-  const onsite=duration("连续在校时长|在校时长|连续在校|在校|待了")||take(new RegExp("^(?:[\\s,，;；]+)?("+qtyText+")(?:\\s|[,，;；。]|$)"))?.[1]||"";
-  if(new RegExp(timeText).test(text))unclear=true;
+  const onsite=duration("连续在校时长|在校时长|连续在校|在校|待了|来了|待在校")||take(new RegExp("^(?:[\\s,，;；]+)?("+qtyText+")(?:\\s|[,，;；。]|$)"))?.[1]||"";
+  if(new RegExp(timeText).test(text)||text.search(spokenClock)>=0)unclear=true;
   return {name,statedDate,start:range?.[1]??a?.[1]??a?.[2]??"",end:range?.[2]??b?.[1]??b?.[2]??"",onsite,study,nonBillable,
     content:text.trim().replace(/^[,，;；。\s]+/,""),original,unclear};
 }
