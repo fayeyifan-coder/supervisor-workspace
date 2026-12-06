@@ -11,7 +11,7 @@ module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
   const result=async(name,...args)=>ok(await api(name,...args));
   const create=alias=>result("createStudent",{id:randomUUID(),alias,grade:"七年级",subjects:"数学",goal:"",notes:""});
   const fill=(selector,value)=>ui(`(()=>{const x=document.querySelector(${JSON.stringify(selector)});
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(x,${JSON.stringify(value)});
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(x,${JSON.stringify(value)});
     x.dispatchEvent(new Event("input",{bubbles:true}));return true;})()`);
   const shot=async(name,selector)=>{
     const window=E+".BrowserWindow.getAllWindows()[0]";
@@ -32,13 +32,17 @@ module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
   await click("统一排课",".group-attendance-head button");
   const panel=".unified-planning";
   await click("下一周",".group-filter button");
-  const field=panel+' input[aria-label="'+b.alias+' 周二"]';
+  const field=panel+' textarea[aria-label="'+b.alias+' 周二"]';
   await wait(()=>ui("Boolean(document.querySelector("+JSON.stringify(field)+"))"),"weekly grid");
   await fill(field,"09:00–10:00、10:30–11:30");
   await click("保存预计排课",panel+" button");
   await wait(async()=>(await result("planningWeek",next)).plans.filter(row=>row.studentId===b.id&&row.status==="planned").length===2,"two exact sessions");
   await wait(()=>ui("document.querySelector('.unified-planning [role=status]')?.textContent.includes('已保存')"),"planning confirmation");
   await shot("weekly-planning.png",panel);
+  await click("到课登记",".group-attendance-head button");
+  await ui(`(()=>{const x=document.querySelector('.group-filter input[type=date]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(x,${JSON.stringify(date)});x.dispatchEvent(new Event('input',{bubbles:true}));x.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
+  await wait(()=>ui("Array.from(document.querySelectorAll('.course-table tbody th')).some(x=>x.textContent.includes('合成排课甲')&&x.textContent.includes('预计'))"),"ungenerated fixed roster on Today");
+  await wait(()=>ui("Array.from(document.querySelectorAll('.course-table tbody th')).some(x=>x.textContent.includes('合成排课乙')&&x.textContent.includes('预计'))"),"precise-only student on Today");
   await click("学生档案",".workspace-primary button");
   await choose(b.alias);
   await click("移出我的跟进名单");
@@ -60,5 +64,5 @@ module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
   await setClock();
   assert.equal((await result("studentLifecycle",b.id)).status,"archived");
   assert.equal((await result("planningWeek",next)).plans.filter(row=>row.studentId===b.id).length,2);
-  return {twoSessions:true,handoverPreview:true,selectiveCancellation:true,restart:true};
+  return {twoSessions:true,todayExpected:true,handoverPreview:true,selectiveCancellation:true,restart:true};
 };

@@ -93,3 +93,22 @@ test("blank identity check protects relational and serialized references in sepa
   assert.equal(db.students().some(row=>row.id===student),false);
   assert.equal(db.students().some(row=>row.id===used),true);
 });
+
+test("registering two projected fixed-roster students uses the viewed template and accepts the same saved receipt",t=>{
+  let now=at(week,"09:00");
+  t.mock.method(Date,"now",()=>now);
+  const {group,make}=fixture(t),student=make(),other=make(),roster=blankRoster();
+  roster.tue=[student,other];
+  group.apply(command("template",{expectedRevision:0,effectiveWeek:week,roster}));
+  now=at("2027-02-02","19:00");
+  const input=studentId=>command("visit",{studentId,date:"2027-02-02",slot:"day",status:"attended",add:true,
+    expectedRevision:0,expectedTemplateRevision:1});
+  assert.throws(()=>group.apply({...input(student),expectedTemplateRevision:0}),/固定名单已变化/);
+  assert.equal(group.view(week).enabled,false);
+  const first=input(student),second=input(other);
+  assert.equal(group.apply(first).visit.status,"attended");
+  const saved=group.apply(second);
+  assert.equal(saved.visit.status,"attended");
+  assert.deepEqual(group.apply(second),saved);
+  assert.equal(group.stats("2027-02-02","2027-02-02").students,2);
+});

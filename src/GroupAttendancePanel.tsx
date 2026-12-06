@@ -231,13 +231,15 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
     </details>}
     {feeEditing&&mode==="register"&&<p className="muted">请先保存或取消当前编辑，或核对未决请求，再切换日期或场次。</p>}
     {feeEnabled&&mode==="register"&&<BillingToday key={date+"/"+slot} api={api} students={students} date={date} slot={slot} data={fees}
-      groups={weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn")??[]}
+      groups={(planned?.week===monday?planned.groups:weekData?.visits??[])
+        .filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn")}
       preciseExpected={new Set((planned?.week===monday?[...planned.plans.filter(isExpectedVisit),...planned.projected]:[])
         .filter(row=>shanghaiParts(row.startAt).date===date&&(slot==="day"||attendanceHalfDays(date,"day",row.startAt,row.endAt).includes(slot)))
         .map(row=>row.studentId))} onPrecision={onPrecision} feeFilter={feeFilter}
       disabled={busy||!weekData||!fees} onSaved={()=>{setFeeDay(undefined);setReload(n=>n+1);onSaved();}} onEditing={setFeeEditing}
-      onPresent={(entries,studySeconds)=>void submit(entries.map(({id,visit})=>visit?command(visit,{status:"attended",studySeconds}):
-        {kind:"visit",requestId:requestId(),studentId:id,date,slot,expectedRevision:0,status:"attended",studySeconds,add:true}))}/> }
+      onPresent={(entries,studySeconds)=>void submit(entries.map(({id,visit})=>visit&&visit.revision>0?command(visit,{status:"attended",studySeconds}):
+        {kind:"visit",requestId:requestId(),studentId:id,date,slot,expectedRevision:0,status:"attended",studySeconds,add:true,
+          ...(visit?{expectedTemplateRevision:planned?.templateRevision}:{})}))}/> }
     {feeEnabled&&mode==="backfill"&&<AttendanceBackfillPanel key={date+"/"+slot} api={api} students={students}
       date={date} slot={slot} week={weekData} planning={planned?.week===monday?planned:undefined} data={fees} disabled={busy||retry.length>0||journal.kind!=="empty"}
       onEditing={setFeeEditing} onSaved={()=>{setReload(n=>n+1);onSaved();}}/>}

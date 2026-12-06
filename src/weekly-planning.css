@@ -5,7 +5,8 @@
 .planning-table { overflow: auto; }
 .planning-table table { width: 100%; min-width: 850px; table-layout: fixed; }
 .planning-table th:first-child { width: 126px; }
-.planning-table input { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px; }
+.planning-table textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px; resize: vertical; }
+.planning-table .planning-grade th { background: #edf2eb; font-size: 0.9rem; }
 .planning-table small { display: block; }
 .planning-table :is(th,td) { vertical-align: top; }
 .planning-day { display: grid; gap: 5px; }

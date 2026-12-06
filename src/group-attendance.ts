@@ -42,7 +42,7 @@ export type GroupCommand = RequestBase & (
   {kind:"plan";studentId:string;date:string;slot:GroupSlot;expectedRevision:number;expectedTemplateRevision?:number;include:boolean;note:string} |
   {kind:"detach";studentId:string;expectedRevision:number} |
   {kind:"visit";studentId:string;date:string;slot:GroupSlot;expectedRevision:number;status?:GroupStatus;
-    studySeconds?:number|null;checkInAt?:number|null;checkOutAt?:number|null;note?:string;add?:boolean} |
+    studySeconds?:number|null;checkInAt?:number|null;checkOutAt?:number|null;note?:string;add?:boolean;expectedTemplateRevision?:number} |
   {kind:"transfer";visitId:string;expectedRevision:number;date:string;slot:GroupSlot;note?:string;correctActual?:boolean} |
   {kind:"reconcile";studentId:string;date:string;phase:"plan"|"actual";preciseId:string;visitId:string;
     expectedPreciseRevision:number;expectedVisitRevision:number;choice:"same"|"different"} |
@@ -353,6 +353,13 @@ export class GroupAttendance {
     return changes.length;
   }
 
+  private generatedAtViewedRevision(prior:GroupVisit|undefined,on:string,expected:number,templateRevision:unknown):boolean {
+    if(prior?.revision!==1||prior.origin!=="template"||expected!==0||templateRevision!==this.template().revision)return false;
+    const monday=mondayOf(on);
+    return this.db.prepare("SELECT template_revision FROM attendance_group_weeks WHERE week_start=?").get(monday)?.template_revision===
+      this.template(monday).revision;
+  }
+
   private planVisit(input:Record<string,unknown>,request:string,now:number):GroupVisit {
     const student=this.student(input.studentId),on=date(input.date),slot=slotOn(on,input.slot);
     if(on<=shanghaiParts(now).date||typeof input.include!=="boolean")
@@ -360,8 +367,7 @@ export class GroupAttendance {
     if(input.include&&(student.lifecycleStatus??"active")!=="active")return invalid("学生未处于跟进状态。");
     const key=stableVisit(student.id,on,slot),prior=this.get(key);
     const expected=revision(input.expectedRevision);
-    const sameGenerated=prior?.revision===1&&prior.origin==="template"&&expected===0&&input.expectedTemplateRevision===this.template().revision&&
-      this.db.prepare("SELECT template_revision FROM attendance_group_weeks WHERE week_start=?").get(mondayOf(on))?.template_revision===this.template(mondayOf(on)).revision;
+    const sameGenerated=this.generatedAtViewedRevision(prior,on,expected,input.expectedTemplateRevision);
     if((prior?.revision??0)!==expected&&!sameGenerated||prior&&prior.status!=="pending")
       return conflict("原分组计划已变化或已有实际状态。");
     if(!prior&&input.expectedTemplateRevision!==this.template().revision)
@@ -381,7 +387,11 @@ export class GroupAttendance {
     const student=this.student(input.studentId),on=date(input.date),slot=slotOn(on,input.slot);
     const key=stableVisit(student.id,on,slot);
     let prior=this.get(key);
-    const previousRevision=prior?.revision??0;
+    const previousRevision=prior?.revision??0,expected=revision(input.expectedRevision);
+    if(input.expectedTemplateRevision!==undefined&&(input.expectedTemplateRevision!==this.template().revision||
+      !this.template(mondayOf(on)).roster[dayGroup(on,slot)!].includes(student.id)))
+      conflict("固定名单已变化，请重新读取。");
+    const sameGenerated=this.generatedAtViewedRevision(prior,on,expected,input.expectedTemplateRevision);
     if(!prior){
       if(input.add!==true) return conflict("请先启用本周安排，或明确添加临时到课。");
       if((student.lifecycleStatus??"active")!=="active") invalid("暂停或归档学生不能添加新安排。");
@@ -389,7 +399,7 @@ export class GroupAttendance {
       prior=this.get(key)??this.initial(student.id,on,slot,input.status==="attended"?"walk-in":"manual",
         input.status==="attended"?"unplanned":"expected");
     }
-    if(previousRevision!==revision(input.expectedRevision)||prior.planState==="withdrawn") conflict("到课安排已变化，请重新读取。");
+    if(previousRevision!==expected&&!sameGenerated||prior.planState==="withdrawn") conflict("到课安排已变化，请重新读取。");
     const status=(input.status??prior.status) as GroupStatus;
     if(!statuses.includes(status)) invalid("实际到课状态无效。");
     if(on>shanghaiParts(now).date&&status==="attended")invalid("未来日期不能确认实际到课。");

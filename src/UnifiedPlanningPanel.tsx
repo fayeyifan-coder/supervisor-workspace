@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
+import {Fragment,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import type {Result,Student,WorkspaceApi} from "./contracts";
 import type {GroupCommand} from "./group-attendance";
 import {feeLabels,type FeeType} from "./course-hours-model";
@@ -29,8 +29,11 @@ export function UnifiedPlanningPanel({api,week,students,onEditing,onSaved}:{
     return()=>{live=false;};
   },[api,week,reload]);
   const active=useMemo(()=>groupByGrade(students.filter(row=>(row.lifecycleStatus??"active")==="active")),[students]);
-  const shown=active.filter(group=>!grade||group.key===grade).flatMap(group=>group.students)
-    .filter(row=>(!student||row.id===student)&&row.alias.includes(name.trim())&&(!fee||data?.types[row.id]===fee));
+  const shownGroups=active.filter(group=>!grade||group.key===grade).map(group=>({...group,
+    students:group.students.filter(row=>(!student||row.id===student)&&row.alias.includes(name.trim())&&
+      (!fee||(data?.types[row.id]??"unknown")===fee)),
+  })).filter(group=>group.students.length);
+  const shown=shownGroups.flatMap(group=>group.students);
   const dates=times(week),locked=busy||!!pending||!data;
   const today=shanghaiParts(Date.now()).date;
   const update=(student:string,date:string,value:string)=>setDraft(previous=>({...previous,[key(student,date)]:value}));
@@ -127,7 +130,7 @@ export function UnifiedPlanningPanel({api,week,students,onEditing,onSaved}:{
   const cells=data?dates.map(date=>shown.map(row=>({row,cell:plannedCell(data,row.id,date)}))):[];
   const summaries=data?dates.map(day=>planningDay(data,day,shown.map(row=>row.id))):[];
   return <section className="group-work unified-planning" aria-label="统一排课总表" data-profile-switch-draft={busy||pending||Object.keys(draft).length?"":undefined}>
-    <header><h2>统一排课总表</h2><p className="muted">填写上午、下午、全天或 09:00–11:00。周内固定名单可填「待定」，多个时段用顿号分隔。仅编辑未来日期。</p></header>
+    <header><h2>统一排课总表</h2><p className="muted">填写上午、下午、全天或 09:00–11:00。周内固定名单可填「待定」，多个时段用顿号或换行分隔。调课时清除原日期并填写目标日期，补课直接填入空白日期。</p></header>
     <div className="group-actions planning-toolbar">
       <label>姓名<input type="search" value={name} onChange={e=>setName(e.target.value)}/></label>
       <label>年级<select value={grade} onChange={e=>setGrade(e.target.value)}><option value="">全部年级</option>
@@ -160,13 +163,16 @@ export function UnifiedPlanningPanel({api,week,students,onEditing,onSaved}:{
     {pending&&<button type="button" disabled={busy} onClick={()=>void resume(pending)}>重试原排课请求</button>}
     {data&&<div className="course-table planning-table"><table><thead><tr><th>学生</th>
       {dates.map((date,i)=><th key={date}>{days[i]}<small>{date.slice(5)}</small></th>)}</tr></thead>
-      <tbody>{shown.map((row,i)=><tr key={row.id}><th scope="row">{row.alias}<small>{row.grade} · {feeLabels[data.types[row.id]??"unknown"]}</small></th>
+      <tbody>{shownGroups.map(group=><Fragment key={group.key}>
+        <tr className="planning-grade"><th colSpan={7}>{group.label} · {group.students.length} 人</th></tr>
+        {group.students.map(row=><tr key={row.id}><th scope="row">{row.alias}<small>{row.grade} · {feeLabels[data.types[row.id]??"unknown"]}</small></th>
         {dates.map((date,j)=>{
-          const cell=cells[j][i].cell;
-          return <td key={date}><input aria-label={row.alias+" "+days[j]} placeholder="未排课" value={draft[key(row.id,date)]??cell.label}
+          const cell=plannedCell(data,row.id,date);
+          return <td key={date}><textarea aria-label={row.alias+" "+days[j]} rows={2} placeholder="未排课" value={draft[key(row.id,date)]??cell.label}
             disabled={locked||date<=today} onChange={e=>update(row.id,date,e.target.value)}/>
-            {cell.label&&<small>{cell.minutes!==null?"已知 "+cell.minutes+" 分钟":""}{cell.unknownDuration?" · 时长待定":""}</small>}</td>;
-        })}</tr>)}</tbody>
+            {cell.label&&<small>{cell.minutes!==null?"已知 "+cell.minutes+" 分钟":""}{cell.unknownDuration?
+              (cell.minutes===null?"时长待定":" · 含时长待定"): ""}</small>}</td>;
+        })}</tr>)}</Fragment>)}</tbody>
       <tfoot><tr><th>每日预计人数</th>{summaries.map((summary,i)=><td key={dates[i]}>
         {summary.total} 人<small>上午 {summary.am} · 下午 {summary.pm}</small>
         {summary.unknown>0&&<small>含 {summary.unknown} 人时长待定</small>}</td>)}</tr></tfoot></table></div>}
