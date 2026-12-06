@@ -124,3 +124,11 @@ export async function courseHoursWorkbook(summary:HourSummary){
   sheet.columns.forEach((column,index)=>{column.width=index<2?18:22;if(index>=2)column.numFmt="0.####";});
   return Buffer.from(await book.xlsx.writeBuffer());
 }
+export async function planningWorkbook(rows:string[][]){
+  const book=new (excel().Workbook)();
+  const sheet=book.addWorksheet("每周预计排课",{views:[{state:"frozen",xSplit:2,ySplit:1}]});
+  sheet.addRows(rows);
+  sheet.getRow(1).font={bold:true};
+  sheet.columns.forEach(column=>{column.width=24;column.alignment={wrapText:true,vertical:"top"};});
+  return Buffer.from(await book.xlsx.writeBuffer());
+}

@@ -5,10 +5,11 @@ import type {Result,Student,WorkspaceApi} from "./contracts";
 import {feeLabels,hoursDisplay,type BillableVisit,type FeeDay} from "./course-hours-model";
 import type {GroupSlot,GroupView} from "./group-attendance";
 import {groupByGrade} from "./grade-groups";
-import {attendanceHalfDays} from "./schedule-calendar";
+import {attendanceHalfDays,shanghaiParts} from "./schedule-calendar";
+import type {PlanningWeek} from "./weekly-planning";
 import "./attendance-backfill.css";
 
-type Draft=BackfillRow&{key:string;subject:string;supplement:boolean;touched:boolean;attendanceId?:string;learningDone?:boolean;feedback?:string};
+type Draft=BackfillRow&{key:string;subject:string;supplement:boolean;touched:boolean;attendanceId?:string;learningDone?:boolean;feedback?:string;expected?:true};
 type Work={key:string;kind:"clock"|"learning";run:()=>Promise<Result<{id:string}>>};
 const hourInput=(seconds:number|null|undefined)=>seconds==null?"":String(Number((seconds/3600).toFixed(4)));
 const statusLabel={new:"新增考勤",existing:"已有考勤",correct:"待更正考勤",missing:"缺少时间",conflict:"冲突待核对"};
@@ -25,25 +26,40 @@ function inSlot(visit:BillableVisit,slot:GroupSlot){
   return slot==="day"||(visit.kind==="group"?visit.slot===slot||visit.slot==="day":attendanceHalfDays(visit.date,visit.slot,visit.inAt,visit.outAt).includes(slot));
 }
 interface Props {api:WorkspaceApi;students:Student[];date:string;slot:GroupSlot;week?:GroupView;data?:FeeDay;
+  planning?:PlanningWeek;
   disabled:boolean;onEditing:(editing:boolean)=>void;onSaved:()=>void}
-export function AttendanceBackfillPanel({api,students,date,slot,week,data,disabled,onEditing,onSaved}:Props){
+export function AttendanceBackfillPanel({api,students,date,slot,week,data,planning,disabled,onEditing,onSaved}:Props){
   const [drafts,setDrafts]=useState<Draft[]>([]),[raw,setRaw]=useState(""),[search,setSearch]=useState(""),[add,setAdd]=useState("");
   const [grade,setGrade]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[pending,setPending]=useState<Work>();
   const inFlight=useRef(false),seeded=useRef(false);
   const dirty=Boolean(raw.trim()||drafts.some(row=>row.touched)||busy||pending);
+  const exactExpected=planning?[...planning.plans.filter(row=>row.status==="planned"||row.status==="confirmed"),...planning.projected]
+    .filter(row=>shanghaiParts(row.startAt).date===date&&(slot==="day"||attendanceHalfDays(date,"day",row.startAt,row.endAt).includes(slot)))
+    .map(row=>row.studentId):[];
+  const groupedExpected=planning?.groups.filter(v=>v.date===date&&v.planState==="expected"&&v.status!=="leave"&&
+    (slot==="day"||v.slot==="day"||v.slot===slot)).map(v=>v.studentId);
   useLayoutEffect(()=>{onEditing(dirty);return()=>onEditing(false);},[dirty,onEditing]);
   function initialRows(){
     if(!week||!data)return [];
     const actual=data.visits.filter(v=>inSlot(v,slot));
-    const ids=[...new Set([...expectedBackfillStudents(week,date,slot),...actual.map(v=>v.studentId)])];
-    return ids.flatMap(id=>{
+    const grouped=groupedExpected??expectedBackfillStudents(week,date,slot);
+    const ids=[...new Set([...grouped,...exactExpected,...actual.map(v=>v.studentId)])];
+    return ids.flatMap<Draft>(id=>{
       const existing=actual.filter(v=>v.studentId===id);
-      return existing.length?existing.map(visit=>({...fresh(id),...fromVisit(visit),baseline:visit,attendanceId:visit.id})): [fresh(id)];
+      return existing.length?existing.map(visit=>({...fresh(id),...fromVisit(visit),baseline:visit,attendanceId:visit.id})): [{...fresh(id),expected:true as const}];
     });
   }
   useEffect(()=>{
     if(!seeded.current&&week&&data){seeded.current=true;setDrafts(initialRows());}
-  },[week,data]);
+    else if(seeded.current&&groupedExpected){
+      const expected=new Set([...groupedExpected,...exactExpected]);
+      setDrafts(previous=>{
+        const retained=previous.filter(row=>!row.expected||row.touched||row.attendanceId||expected.has(row.studentId));
+        return [...retained,...[...expected].filter(id=>!retained.some(row=>row.studentId===id))
+          .map(id=>({...fresh(id),expected:true as const}))];
+      });
+    }
+  },[week,data,planning]);
   const groups=week?.visits.filter(v=>v.date===date&&v.planState!=="withdrawn")??[];
   const previews=drafts.map(row=>data?backfillPreview(date,slot,row,data,groups,Date.now()):undefined);
   const duplicatePairs=new Set<string>();

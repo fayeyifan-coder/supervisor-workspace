@@ -667,6 +667,8 @@ function App() {
               </div>}
               fees={studentRecordVersion>=21&&<StudentFeePanel key={active.id} api={api} studentId={active.id} refresh={planRefresh} onActivity={setFeeActivity}/>}
               lifecycle={studentRecordVersion >= 8 && <StudentLifecyclePanel key={active.id} studentId={active.id} api={api}
+                handoverEnabled={studentRecordVersion>=21} alias={active.alias}
+                onDeleted={()=>{setActiveId(undefined);setStudents(rows=>rows?.filter(row=>row.id!==active.id));setListRefresh(n=>n+1);}}
                 onSaved={updateLifecycle} onActivity={lifecycleActivity} refreshRecovery={refreshStudentWrites} resolution={writeResolution} />}
               edit={studentEditEnabled && <StudentEditPanel key={active.id} studentId={active.id} api={api}
                 onDirtyChange={setStudentEditDirty} onBusyChange={setStudentEditBusy}

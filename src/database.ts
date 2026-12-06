@@ -540,6 +540,14 @@ export class WorkspaceDatabase {
     });
   }
 
+  deleteBlankStudent(studentId:string) {
+    return this.write(()=>{
+      if(this.db.prepare("DELETE FROM students WHERE id=? AND trim(goal)='' AND trim(notes)=''")
+        .run(studentId).changes!==1)throw new WorkspaceFault("conflict","该档案已有资料或已变化。");
+      return null;
+    });
+  }
+
   // M1 creates immutable rows. The row ID is also the retry key and the committed row is the receipt.
   private save<T extends { id: string }>(
     draft: T, lookup: (id: string) => (T & { createdAt: number }) | undefined,

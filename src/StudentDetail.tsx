@@ -120,6 +120,8 @@ export function StudentDetail({ student, api, intakeOpen, actions, growth, histo
     <header className="panel student-overview">
       <div className="student-overview-heading">
         <h1 id="student-detail-heading" tabIndex={-1}>{student.alias}</h1>
+        {lifecycle&&fees&&<button type="button" className="secondary" disabled={intakeOpen}
+          onClick={()=>setSelection({studentId:student.id,section:"lifecycle"})}>移出我的跟进名单</button>}
         {actions}
       </div>
       <dl>

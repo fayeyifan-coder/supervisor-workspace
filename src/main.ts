@@ -11,8 +11,10 @@ import {reportBodyLimit,validReportDate} from "./daily-report-model";
 import {personalShiftFor,readPersonalDay} from "./personal-work";
 import {punchLabels} from "./personal-work-model";
 import {confirmedCourseHours,readFeeDay,readFeeView,summarizeCourseHours} from "./course-hours";
-import {courseHoursText,courseHoursWorkbook,LocalFeePreviews,readFeeWorkbook} from "./fee-workbook";
-import {readClockHistory} from "./attendance-clock";
+import {courseHoursText,courseHoursWorkbook,LocalFeePreviews,planningWorkbook,readFeeWorkbook} from "./fee-workbook";
+import {readClockHistory,readClockVisits} from "./attendance-clock";
+import { listGroupVisits } from "./group-attendance";
+import { hasStudentReferences,plannedCell,planningDay,type HandoverPreview,type PlanningWeek } from "./weekly-planning";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { channels, type Failure, type Result, type WorkspaceInfo } from "./contracts";
 import { failure as workspaceFailure, latestM1Version, WorkspaceDatabase, WorkspaceFault, type M1Version } from "./database";
@@ -921,6 +923,106 @@ async function start(owner: string, profile: string, state: ActivationState, ope
     const {store,ops}=feeWriteStores();
     const lesson=prepareBackfillLesson(store.protectionConnection(),ops.protectionConnection(),raw);
     return "createdAt" in lesson?lesson:store.addLesson(lesson);
+  }));
+  function getPlanningWeek(raw:unknown):PlanningWeek {
+    const {store,ops}=feeStores();
+    const plans=listScheduleWeek(ops,()=>store.students(),{monday:raw});
+    const week=String(raw),dates=Array.from({length:6},(_,i)=>shiftDate(week,i+1));
+    const group=ops.groupedAttendance(),projected=ops.plannedSigninVisits(dates[0],dates[5]);
+    const allGroups=new Map(group.printRoster(dates).map(row=>[row.id,row]));
+    for(const row of listGroupVisits(ops.protectionConnection(),dates[0],dates[5]))allGroups.set(row.id,row);
+    const types=readFeeDay(store.protectionConnection(),ops.protectionConnection(),shanghaiParts(Date.now()).date,
+      store.students().map(row=>row.id)).types;
+    return {week,plans,groups:[...allGroups.values()],projected:projected.visits.filter(row=>row.source==="rule"),
+      conflicts:projected.conflicts,templateRevision:group.view(week).templateRevision,hours:ops.scheduleConfiguration().hours,types};
+  }
+  handle(channels.planningWeek,(event,week:unknown)=>invoke(event,()=>getPlanningWeek(week)));
+  handle(channels.planningChange,(event,raw:unknown)=>protect(event,async()=>{
+    const {store,ops}=feeWriteStores(),change=scheduleObject(raw);
+    if(change.kind==="save"){
+      const input=scheduleObject(change.input);
+      if(!store.students().some(row=>row.id===input.studentId&&row.lifecycleStatus==="active"))
+        throw new WorkspaceFault("conflict","该学生未处于跟进状态。");
+      return saveSchedulePlan(ops,()=>store.students(),input);
+    }
+    if(change.kind!=="cancel"||typeof change.expectedRevision!=="number"||typeof change.reason!=="string")
+      throw new WorkspaceFault("invalid","请选择明确的待取消排课。");
+    return ops.recordAttendance({id:scheduleId(change.id),studentId:scheduleId(change.studentId),requestId:scheduleId(change.requestId),
+      expectedRevision:change.expectedRevision,action:"cancel",reason:change.reason});
+  }));
+  function getHandover(raw:unknown):HandoverPreview {
+    const {store,ops}=feeStores(),studentId=planId(raw),student=store.students().find(row=>row.id===studentId);
+    if(!student)throw new WorkspaceFault("invalid","找不到该学生。");
+    const now=Date.now(),today=shanghaiParts(now).date,group=ops.groupedAttendance();
+    const plans=ops.listAttendancePlans(now+1,shanghaiMinute("9998-12-31","00:00")!,studentId)
+      .filter(row=>row.status==="planned"||row.status==="confirmed");
+    const groups=listGroupVisits(ops.protectionConnection(),shiftDate(today,1),"9998-12-31")
+      .filter(row=>row.studentId===studentId&&row.status==="pending"&&row.planState==="expected");
+    const rules=ops.scheduleConfiguration().rules.filter(row=>row.studentId===studentId&&(!row.endsOn||row.endsOn>=today));
+    const work=workLog?.protectionConnection().prepare(
+      "SELECT id,work_date,title FROM work_items WHERE student_id=? AND status='open' ORDER BY work_date,id").all(studentId)??[];
+    const tasks=[...listPlanTasks(store.protectionConnection(),ops.protectionConnection(),studentId)
+      .filter(task=>task.status==="planned"||task.status==="in_progress")
+      .map(task=>({id:task.id,date:task.date,description:task.content})),
+      ...work.map(row=>({id:String(row.id),date:String(row.work_date),description:String(row.title)}))];
+    const connection=ops.protectionConnection();
+    const missingDepartures=[
+      ...readClockVisits(connection,"1992-01-01",today)
+        .filter(row=>row.studentId===studentId&&!row.cancelled&&row.outAt===null)
+        .map(row=>({id:row.id,date:row.date,description:"到离校记录"})),
+      ...connection.prepare("SELECT id,check_in_at FROM attendance_plans WHERE student_id=? AND check_in_at IS NOT NULL AND check_out_at IS NULL")
+        .all(studentId).map(row=>({id:String(row.id),date:shanghaiParts(Number(row.check_in_at)).date,description:"精确签到"})),
+      ...listGroupVisits(connection,"1992-01-01",today)
+        .filter(row=>row.studentId===studentId&&row.checkInAt!==null&&row.checkOutAt===null)
+        .map(row=>({id:row.id,date:row.date,description:"分组到课"})),
+    ];
+    const blank=!student.goal.trim()&&!student.notes.trim()&&!dailyDrafts.read(studentId)&&
+      !hasStudentReferences(completeStores(format).map(row=>row.protectionConnection()),studentId);
+    return {plans,groups,fixed:group.fixedMembership(studentId),templateRevision:group.view(mondayOf(today)).templateRevision,
+      rules:[...new Map(rules.map(rule=>[rule.id,{id:rule.id,description:rule.startsOn+" 起的周期规则"}])).values()],
+      tasks,missingDepartures,remainingMs:readFeeView(store.protectionConnection(),studentId).remainingMs,blank};
+  }
+  handle(channels.handoverPreview,(event,id:unknown)=>invoke(event,()=>getHandover(id)));
+  handle(channels.deleteBlankStudent,(event,raw:unknown,confirmation:unknown)=>protect(event,async()=>{
+    const id=planId(raw);
+    const archive=await officeArchive.list();
+    const {store}=feeWriteStores(),student=store.students().find(row=>row.id===id);
+    if(!student||student.alias!==confirmation||archive.unfinished||archive.entries.some(row=>row.integrity!=="ok"||
+      row.record.sources.some(source=>source.studentId===id))||!getHandover(id).blank)
+      throw new WorkspaceFault("conflict","空白条件或确认姓名不符，请核对原档案。");
+    return store.deleteBlankStudent(id);
+  }));
+  handle(channels.planningExport,(event,raw:unknown,ids:unknown,mode:unknown)=>protect(event,async()=>{
+    const data=getPlanningWeek(raw),days=Array.from({length:6},(_,i)=>shiftDate(data.week,i+1));
+    if(!Array.isArray(ids)||!ids.length||ids.length>300)throw new WorkspaceFault("invalid","请选择需要导出的学生。");
+    const chosen=new Set(ids.map(planId));
+    const students=feeStores().store.students().filter(row=>chosen.has(row.id));
+    if(students.length!==chosen.size)throw new WorkspaceFault("invalid","导出名单已变化。");
+    const cells=students.map(row=>days.map(date=>plannedCell(data,row.id,date)));
+    const summary=days.map(date=>planningDay(data,date,students.map(row=>row.id)));
+    const rows=[["学生","年级",...days],
+      ...students.map((row,i)=>[row.alias,row.grade,...cells[i].map(cell=>cell.label?
+        cell.label+(cell.minutes===null?"":" · 已知 "+cell.minutes+" 分钟")+(cell.unknownDuration?" · 时长待定":""):"")]),
+      ["每日预计人数","",...summary.map(day=>String(day.total))],
+      ["上午预计人数","",...summary.map(day=>String(day.am))],
+      ["下午预计人数","",...summary.map(day=>String(day.pm))],
+      ["时长待定人数","",...summary.map(day=>String(day.unknown))],
+      ["具体时段人数","",...summary.map(day=>day.intervals.map(({startAt,endAt,count})=>
+        shanghaiParts(startAt).time+"–"+shanghaiParts(endAt).time+" "+count+" 人").join("、"))]];
+    if(mode==="copy")return copyLocalText(rows.map(row=>row.map(v=>(/^[=+\-@]/.test(v.trim())?"'":"")+
+      v.replace(/[\r\n\t]/g," ")).join("\t")).join("\n"),256*1024,"排课内容过长，请缩小范围。");
+    if(mode!=="xlsx")throw new WorkspaceFault("invalid","请选择 Excel 导出。");
+    const choice=await dialog.showSaveDialog(window,{title:"保存每周预计排课",filters:[{name:"Excel",extensions:["xlsx"]}],
+      defaultPath:join(production?.exports??"D:\\Codex-Development\\Exports","每周预计排课-"+data.week+".xlsx")});
+    if(choice.canceled||!choice.filePath)return null;
+    const destination=choice.filePath;
+    if(!isTrusted(event,window)||extname(destination).toLowerCase()!==".xlsx"||
+      production&&isWithin(production.root,destination)&&!isWithin(production.exports,destination))
+      throw new WorkspaceFault("invalid","请选择档案外的 XLSX 文件。");
+    requireExportDestination(dirname(destination),exportForbiddenRoots());
+    const bytes=await planningWorkbook(rows),file=await open(destination,"wx");
+    try{await file.writeFile(bytes);await file.sync();}finally{await file.close();}
+    return destination;
   }));
   handle(channels.feeSave,(event,raw:unknown)=>protect(event,async()=>{
     const {store,ops}=feeWriteStores();

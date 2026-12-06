@@ -1,5 +1,6 @@
 import type { ClockChange, ClockVisit, CoursePeriod, FeeChange, FeeDay, FeeImportChoice, FeeImportPreview, FeeView, HourSummary } from "./course-hours-model";
 import type { BackfillLearningInput } from "./attendance-backfill";
+import type { HandoverPreview, PlanningChange, PlanningWeek } from "./weekly-planning";
 
 export const channels = {
   students: "mvp:students",
@@ -26,6 +27,8 @@ export const channels = {
   personalDay:"personal-work:day",personalChange:"personal-work:change",
   feeView:"course-hours:fee-view",feeDay:"course-hours:day",feeSave:"course-hours:fee-save",attendanceClock:"course-hours:clock",attendanceClockBatch:"course-hours:clock-batch",
   addBackfillLearning:"course-hours:backfill-learning",
+  planningWeek:"planning:week",planningChange:"planning:change",planningExport:"planning:export",
+  handoverPreview:"planning:handover-preview",deleteBlankStudent:"planning:delete-blank",
   feeWorkbook:"course-hours:workbook",feeImport:"course-hours:import",courseHours:"course-hours:summary",courseHoursOutput:"course-hours:output",
   prepareOffice: "b6:prepare-office", generateOffice: "b6:generate-office", openOffice: "b6:open-office",
   studentRecordVersion: "mvp:student-record-version",
@@ -313,6 +316,11 @@ export interface WorkspaceApi {
   attendanceClock(input:ClockChange):Promise<Result<ClockVisit>>;
   attendanceClockBatch(input:ClockChange[]):Promise<Result<ClockVisit[]>>;
   addBackfillLearning(input:BackfillLearningInput):Promise<Result<Lesson>>;
+  planningWeek(week:string):Promise<Result<PlanningWeek>>;
+  planningChange(input:PlanningChange):Promise<Result<AttendancePlan>>;
+  planningExport(week:string,students:string[],mode:"copy"|"xlsx"):Promise<Result<string|null>>;
+  handoverPreview(studentId:string):Promise<Result<HandoverPreview>>;
+  deleteBlankStudent(studentId:string,confirmation:string):Promise<Result<null>>;
   feeWorkbook():Promise<Result<FeeImportPreview|null>>;
   feeImport(token:string,choices:FeeImportChoice[]):Promise<Result<number>>;
   courseHours(input:{periods:CoursePeriod[];studentId?:string}):Promise<Result<HourSummary>>;

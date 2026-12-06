@@ -39,6 +39,8 @@ type RequestBase={requestId:string};
 export type GroupCommand = RequestBase & (
   {kind:"template"; expectedRevision:number; effectiveWeek:string; roster:GroupRoster} |
   {kind:"enable";week:string} |
+  {kind:"plan";studentId:string;date:string;slot:GroupSlot;expectedRevision:number;expectedTemplateRevision?:number;include:boolean;note:string} |
+  {kind:"detach";studentId:string;expectedRevision:number} |
   {kind:"visit";studentId:string;date:string;slot:GroupSlot;expectedRevision:number;status?:GroupStatus;
     studySeconds?:number|null;checkInAt?:number|null;checkOutAt?:number|null;note?:string;add?:boolean} |
   {kind:"transfer";visitId:string;expectedRevision:number;date:string;slot:GroupSlot;note?:string;correctActual?:boolean} |
@@ -260,6 +262,8 @@ export class GroupAttendance {
       switch(change.kind){
         case "template":result=this.saveTemplate(change,request,now);break;
         case "enable":result={count:this.enable(week(change.week),request,now)};break;
+        case "plan":result={visit:this.planVisit(change,request,now)};break;
+        case "detach":result={count:this.detach(change,request,now)};break;
         case "visit":result={visit:this.saveVisit(change,request,now)};break;
         case "transfer":result=this.transfer(change,request,now);break;
         case "reopen":result=this.reopen(change,request,now);break;
@@ -324,6 +328,49 @@ export class GroupAttendance {
   private initial(studentId:string,on:string,slot:GroupSlot,origin:string,planState:PlanState):GroupVisit{
     return {id:stableVisit(studentId,on,slot),studentId,date:on,slot,origin,planState,status:"pending",
       studySeconds:null,checkInAt:null,checkOutAt:null,note:"",revision:0};
+  }
+
+  fixedMembership(studentId:string) {
+    const start=shiftDate(mondayOf(shanghaiParts(Date.now()).date),7);
+    const weeks=[start,...new Set(this.db.prepare("SELECT effective_week FROM attendance_group_templates WHERE effective_week>? ORDER BY effective_week")
+      .all(start).map(row=>String(row.effective_week)))];
+    return weeks.map(week=>({week,groups:fixedGroups.filter(key=>this.template(week).roster[key].includes(studentId))}))
+      .filter(row=>row.groups.length);
+  }
+
+  private detach(input:Record<string,unknown>,request:string,now:number):number {
+    const student=this.student(input.studentId),latest=this.template();
+    if(revision(input.expectedRevision)!==latest.revision)conflict("固定名单已变化，请重新预览交接。");
+    const changes=this.fixedMembership(student.id).map(({week})=>({week,roster:this.template(week).roster}));
+    for(const [index,{week,roster}] of changes.entries()){
+      for(const key of fixedGroups)roster[key]=roster[key].filter(id=>id!==student.id);
+      const receipt=index?stableVisit(request,week,"day"):request;
+      if(index)this.db.prepare("INSERT INTO attendance_group_requests VALUES(?,?,?,?,?)")
+        .run(receipt,"detach",hash([request,week]),JSON.stringify({revision:latest.revision+index+1}),now);
+      this.db.prepare("INSERT INTO attendance_group_templates VALUES(?,?,?,?,?)")
+        .run(latest.revision+index+1,week,JSON.stringify(roster),receipt,now);
+    }
+    return changes.length;
+  }
+
+  private planVisit(input:Record<string,unknown>,request:string,now:number):GroupVisit {
+    const student=this.student(input.studentId),on=date(input.date),slot=slotOn(on,input.slot);
+    if(on<=shanghaiParts(now).date||typeof input.include!=="boolean")
+      return invalid("分组计划仅可调整未来日期。");
+    if(input.include&&(student.lifecycleStatus??"active")!=="active")return invalid("学生未处于跟进状态。");
+    const key=stableVisit(student.id,on,slot),prior=this.get(key);
+    const expected=revision(input.expectedRevision);
+    const sameGenerated=prior?.revision===1&&prior.origin==="template"&&expected===0&&input.expectedTemplateRevision===this.template().revision&&
+      this.db.prepare("SELECT template_revision FROM attendance_group_weeks WHERE week_start=?").get(mondayOf(on))?.template_revision===this.template(mondayOf(on)).revision;
+    if((prior?.revision??0)!==expected&&!sameGenerated||prior&&prior.status!=="pending")
+      return conflict("原分组计划已变化或已有实际状态。");
+    if(!prior&&input.expectedTemplateRevision!==this.template().revision)
+      return conflict("固定名单已变化，请重新读取。");
+    if(!prior)this.enable(mondayOf(on),request,now);
+    const base=this.get(key)??this.initial(student.id,on,slot,"manual","expected");
+    const state=input.include?"expected":"withdrawn";
+    if(base.revision&&base.planState===state)return base;
+    return this.write({...base,planState:state,note:input.note===undefined?base.note:note(input.note)},request,"manual",null,now);
   }
 
   private get(key:string):GroupVisit|undefined{
@@ -434,7 +481,7 @@ export class GroupAttendance {
     const source=this.get(id(input.visitId))??invalid("找不到撤回的安排。");
     if(source.revision!==revision(input.expectedRevision)||source.planState!=="withdrawn")conflict("撤回安排已变化，请重新读取。");
     const last=this.db.prepare("SELECT event FROM attendance_group_visit_versions WHERE visit_id=? AND revision=?").get(source.id,source.revision);
-    if(last?.event!=="transferred")invalid("实际归属已更正，请从当前实际到课记录调整。");
+    if(last?.event!=="transferred"&&last?.event!=="manual")invalid("实际归属已更正，请从当前实际到课记录调整。");
     let target:GroupVisit|undefined;
     if(input.undoTarget!==undefined){
       const expected=record(input.undoTarget), candidate=this.restoreTarget(source);

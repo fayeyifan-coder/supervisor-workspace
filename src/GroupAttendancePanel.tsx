@@ -2,9 +2,11 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import type {Student,WorkspaceApi} from "./contracts";
 import type {GroupCommand,GroupFacts,GroupRoster,GroupSlot,GroupStatus,GroupView,GroupVisit} from "./group-attendance";
 import type {GroupPending} from "./group-attendance-journal";
-import {mondayOf,shanghaiMinute,shanghaiParts,shiftDate,studyHours,weekday} from "./schedule-calendar";
+import {attendanceHalfDays,isExpectedVisit,mondayOf,shanghaiMinute,shanghaiParts,shiftDate,studyHours,weekday} from "./schedule-calendar";
 import {BillingToday,CourseHoursPanel} from "./CourseHoursPanel";
 import {AttendanceBackfillPanel} from "./AttendanceBackfillPanel";
+import {UnifiedPlanningPanel} from "./UnifiedPlanningPanel";
+import {plannedCell,type PlanningWeek} from "./weekly-planning";
 import {feeLabels,type FeeDay,type FeeType} from "./course-hours-model";
 import "./group-attendance.css";
 
@@ -27,7 +29,8 @@ interface Props {api:WorkspaceApi;students:Student[];visible:boolean;studentFilt
   onStudent?:(id:string,trigger:HTMLButtonElement)=>void}
 export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnabled,onPrecision,onSaved,onStudent}:Props){
   const [date,setDate]=useState(today),[slot,setSlot]=useState<GroupSlot>(()=>defaultSlot(today()));
-  const [mode,setMode]=useState<"register"|"backfill"|"roster"|"stats"|"course">("register"),[state,setState]=useState<GroupView>();
+  const [mode,setMode]=useState<"register"|"backfill"|"planning"|"roster"|"stats"|"course">("register"),[state,setState]=useState<GroupView>();
+  const [planned,setPlanned]=useState<PlanningWeek>();
   const [currentDate,setCurrentDate]=useState(today);
   const [feeDay,setFeeDay]=useState<{date:string;data:FeeDay}>(),[feeEditing,setFeeEditing]=useState(false);
   const [feeFilter,setFeeFilter]=useState<FeeType|"">("");
@@ -68,7 +71,13 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
       if(current){if(r.ok)setState(r.value);else setNotice(r.message);}
     }).catch(()=>{if(current)setNotice("无法读取当周到课安排。");});
     return()=>{current=false;};
-  },[api,monday,visible,reload]);
+  },[api,monday,visible,reload,students]);
+  useEffect(()=>{
+    if(!visible||!feeEnabled||mode!=="register"&&mode!=="backfill")return;
+    let live=true;
+    void api.planningWeek(monday).then(result=>{if(live&&result.ok)setPlanned(result.value);}).catch(()=>{});
+    return()=>{live=false;};
+  },[api,visible,feeEnabled,mode,monday,reload,students]);
   useEffect(()=>{
     if(!visible)return;
     let current=true;
@@ -188,6 +197,8 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
         }}>到课登记</button>
         {feeEnabled&&<button type="button" className="secondary" aria-pressed={mode==="backfill"} disabled={navigationLocked}
           onClick={()=>setMode("backfill")}>集中补录</button>}
+        {feeEnabled&&<button type="button" className="secondary" aria-pressed={mode==="planning"} disabled={navigationLocked}
+          onClick={()=>setMode("planning")}>统一排课</button>}
         <button type="button" className="secondary" aria-pressed={mode==="roster"} disabled={navigationLocked||!weekData} onClick={openRoster}>固定名单</button>
         <button type="button" className="secondary" aria-pressed={mode==="stats"} disabled={navigationLocked} onClick={()=>openStats()}>时长统计</button>
         {feeEnabled&&<button type="button" className="secondary" aria-pressed={mode==="course"} disabled={navigationLocked} onClick={()=>setMode("course")}>课包课时</button>}
@@ -209,14 +220,28 @@ export function GroupAttendancePanel({api,students,visible,studentFilter,feeEnab
       </div>}
     </div>
     {notice&&<p className="notice" role="status">{notice}</p>}
+    {(mode==="register"||mode==="backfill")&&planned?.week===monday&&<details className="group-work">
+      <summary>预计名单与精确排课</summary>
+      {active.flatMap(student=>{
+        const cell=plannedCell(planned,student.id,date);
+        const relevant=slot==="day"||cell.groups.some(row=>row.slot===slot||row.slot==="day")||
+          cell.timed.some(row=>attendanceHalfDays(date,"day",row.startAt,row.endAt).includes(slot));
+        return cell.label&&relevant?[<p key={student.id}>{student.alias} · {cell.label}</p>]:[];
+      })}
+    </details>}
     {feeEditing&&mode==="register"&&<p className="muted">请先保存或取消当前编辑，或核对未决请求，再切换日期或场次。</p>}
     {feeEnabled&&mode==="register"&&<BillingToday key={date+"/"+slot} api={api} students={students} date={date} slot={slot} data={fees}
-      groups={weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn")??[]} feeFilter={feeFilter}
+      groups={weekData?.visits.filter(v=>v.date===date&&v.slot===slot&&v.planState!=="withdrawn")??[]}
+      preciseExpected={new Set((planned?.week===monday?[...planned.plans.filter(isExpectedVisit),...planned.projected]:[])
+        .filter(row=>shanghaiParts(row.startAt).date===date&&(slot==="day"||attendanceHalfDays(date,"day",row.startAt,row.endAt).includes(slot)))
+        .map(row=>row.studentId))} onPrecision={onPrecision} feeFilter={feeFilter}
       disabled={busy||!weekData||!fees} onSaved={()=>{setFeeDay(undefined);setReload(n=>n+1);onSaved();}} onEditing={setFeeEditing}
       onPresent={(entries,studySeconds)=>void submit(entries.map(({id,visit})=>visit?command(visit,{status:"attended",studySeconds}):
         {kind:"visit",requestId:requestId(),studentId:id,date,slot,expectedRevision:0,status:"attended",studySeconds,add:true}))}/> }
     {feeEnabled&&mode==="backfill"&&<AttendanceBackfillPanel key={date+"/"+slot} api={api} students={students}
-      date={date} slot={slot} week={weekData} data={fees} disabled={busy||retry.length>0||journal.kind!=="empty"}
+      date={date} slot={slot} week={weekData} planning={planned?.week===monday?planned:undefined} data={fees} disabled={busy||retry.length>0||journal.kind!=="empty"}
+      onEditing={setFeeEditing} onSaved={()=>{setReload(n=>n+1);onSaved();}}/>}
+    {mode==="planning"&&<UnifiedPlanningPanel key={monday} api={api} week={monday} students={students}
       onEditing={setFeeEditing} onSaved={()=>{setReload(n=>n+1);onSaved();}}/>}
     {feeEnabled&&mode==="course"&&<CourseHoursPanel key={date} api={api} students={students} date={date} studentId={studentFilter} onEditing={setFeeEditing} onSaved={onSaved}/>}
     {journal.kind==="pending"&&journal.receipts&&<p className="notice pending" role="status">

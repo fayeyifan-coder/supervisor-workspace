@@ -1,0 +1,64 @@
+const assert=require("node:assert/strict");
+const {randomUUID}=require("node:crypto");
+const {join}=require("node:path");
+const {mondayOf,shiftDate,shanghaiMinute,shanghaiParts}=require("../build/schedule-calendar.js");
+
+module.exports=async({main,ui,api,ok,wait,click,choose,E,output,reopen})=>{
+  const week=mondayOf(shanghaiParts(Date.now()).date),next=shiftDate(week,7);
+  const date=shiftDate(next,1);
+  const now=shanghaiMinute(week,"09:00");
+  const setClock=async()=>{await main("Date.now=()=>"+now+";true");await ui("Date.now=()=>"+now+";window.confirm=()=>true;true");};
+  const result=async(name,...args)=>ok(await api(name,...args));
+  const create=alias=>result("createStudent",{id:randomUUID(),alias,grade:"七年级",subjects:"数学",goal:"",notes:""});
+  const fill=(selector,value)=>ui(`(()=>{const x=document.querySelector(${JSON.stringify(selector)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(x,${JSON.stringify(value)});
+    x.dispatchEvent(new Event("input",{bubbles:true}));return true;})()`);
+  const shot=async(name,selector)=>{
+    const window=E+".BrowserWindow.getAllWindows()[0]";
+    await main(window+".setSize(1440,980);true");
+    await ui("document.querySelector("+JSON.stringify(selector)+").scrollIntoView({block:'start'});true");
+    await main(window+'.capturePage().then(i=>process.mainModule.require("node:fs").writeFileSync('+
+      JSON.stringify(join(output,name))+',i.toPNG())).then(()=>true)');
+  };
+  await setClock();
+  assert.equal((await result("workspaceInfo")).mode,"synthetic");
+  const a=await create("合成排课甲"),b=await create("合成排课乙");
+  const setup=await result("changeGroupedAttendance",[{kind:"template",requestId:randomUUID(),expectedRevision:0,effectiveWeek:week,
+    roster:{tue:[a.id],wed:[],thu:[],fri:[],"sat-am":[],"sat-pm":[],"sun-am":[],"sun-pm":[]}}]);
+  ok(setup[0]);
+  await reopen();
+  await setClock();
+  await click("今日到课",".workspace-primary button");
+  await click("统一排课",".group-attendance-head button");
+  const panel=".unified-planning";
+  await click("下一周",".group-filter button");
+  const field=panel+' input[aria-label="'+b.alias+' 周二"]';
+  await wait(()=>ui("Boolean(document.querySelector("+JSON.stringify(field)+"))"),"weekly grid");
+  await fill(field,"09:00–10:00、10:30–11:30");
+  await click("保存预计排课",panel+" button");
+  await wait(async()=>(await result("planningWeek",next)).plans.filter(row=>row.studentId===b.id&&row.status==="planned").length===2,"two exact sessions");
+  await wait(()=>ui("document.querySelector('.unified-planning [role=status]')?.textContent.includes('已保存')"),"planning confirmation");
+  await shot("weekly-planning.png",panel);
+  await click("学生档案",".workspace-primary button");
+  await choose(b.alias);
+  await click("移出我的跟进名单");
+  const handover='[aria-label="跟进状态"]';
+  await click("预览交接影响",handover+" button");
+  await wait(()=>ui("document.querySelector('.planning-handover-list')?.textContent.includes('未来精确安排 2')"),"handover preview");
+  await shot("student-handover.png",".planning-handover-list");
+  const choices=handover+' input[type="checkbox"]';
+  await ui("document.querySelector("+JSON.stringify(choices)+").click();true");
+  await ui(`(()=>{const x=document.querySelector('${handover} select');x.value='transfer';x.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
+  await ui(`(()=>{const x=document.querySelector('${handover} textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(x,'合成交接');x.dispatchEvent(new Event('input',{bubbles:true}));return true;})()`);
+  await click("保存跟进状态",handover+" button");
+  await wait(async()=>(await result("studentLifecycle",b.id)).status==="archived","selected handover completed");
+  const rows=(await result("planningWeek",next)).plans.filter(row=>row.studentId===b.id);
+  assert.equal(rows.filter(row=>row.status==="cancelled").length,1);
+  assert.equal(rows.filter(row=>row.status==="planned").length,1);
+  assert.equal(shanghaiParts(rows[0].startAt).date,date);
+  await reopen();
+  await setClock();
+  assert.equal((await result("studentLifecycle",b.id)).status,"archived");
+  assert.equal((await result("planningWeek",next)).plans.filter(row=>row.studentId===b.id).length,2);
+  return {twoSessions:true,handoverPreview:true,selectiveCancellation:true,restart:true};
+};

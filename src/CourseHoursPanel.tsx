@@ -129,8 +129,8 @@ export function StudentFeePanel({api,studentId,refresh,onActivity}:{api:Workspac
 
 type TimedEdit={kind:"time";studentId:string;visit?:BillableVisit}|{kind:"charge";visit:BillableVisit}|{kind:"reverse";entry:HourEntry};
 type RegisterFilter=""|"notHere"|"present"|"open"|"left"|"missing"|"review";
-export function BillingToday({api,students,date,slot,data,groups,feeFilter,disabled,onSaved,onEditing,onPresent}:{api:WorkspaceApi;students:Student[];date:string;slot:GroupSlot;
-  data?:FeeDay;groups:GroupVisit[];feeFilter:FeeType|"";disabled:boolean;onSaved:()=>void;
+export function BillingToday({api,students,date,slot,data,groups,preciseExpected,feeFilter,disabled,onSaved,onEditing,onPresent,onPrecision}:{api:WorkspaceApi;students:Student[];date:string;slot:GroupSlot;
+  data?:FeeDay;groups:GroupVisit[];preciseExpected:ReadonlySet<string>;feeFilter:FeeType|"";disabled:boolean;onSaved:()=>void;onPrecision:()=>void;
   onEditing:(active:boolean)=>void;onPresent:(entries:{id:string;visit?:GroupVisit}[],studySeconds?:number)=>void}){
   const operation=useOperation();
   const [editor,setEditor]=useState<TimedEdit>(),[inAt,setInAt]=useState(""),[outAt,setOutAt]=useState("");
@@ -153,9 +153,10 @@ export function BillingToday({api,students,date,slot,data,groups,feeFilter,disab
     if(!data)return [];
     const visits=data.visits.filter(v=>v.studentId===student.id).sort((a,b)=>(a.inAt??0)-(b.inAt??0));
     const group=byGroup.get(student.id),type=data.types[student.id]??"unknown";
+    const exact=preciseExpected.has(student.id),expected=exact||group?.planState==="expected"&&group.status!=="leave";
     const query=search.trim().toLowerCase();
     if(feeFilter&&type!==feeFilter||query&&!student.alias.toLowerCase().includes(query)||
-      !group&&!visits.length&&!query&&type!=="package"||
+      !group&&!visits.length&&!query&&type!=="package"&&!expected||
       !group&&!visits.length&&(student.lifecycleStatus??"active")!=="active")return [];
     const open=visits.find(v=>v.inAt!==null&&v.outAt===null);
     const sceneVisits=visits.filter(v=>slot==="day"||(v.kind==="group"?v.slot===slot:attendanceHalfDays(date,v.slot,v.inAt,v.outAt).includes(slot)));
@@ -168,11 +169,11 @@ export function BillingToday({api,students,date,slot,data,groups,feeFilter,disab
     if(filter==="notHere"&&present||filter==="present"&&!present||
       filter==="open"&&(!sceneOpen||!sameDay)||filter==="left"&&(!sceneVisits.some(v=>v.outAt!==null)||sceneOpen)||
       filter==="missing"&&!missing||filter==="review"&&!review)return [];
-    return [{student,visits,sceneVisits,group,type,open,review,present,missing,contradictions}];
-  }).sort((a,b)=>Number(b.group?.planState==="expected")-Number(a.group?.planState==="expected"));
+    return [{student,visits,sceneVisits,group,type,open,review,present,missing,contradictions,exact,expected}];
+  }).sort((a,b)=>Number(b.expected)-Number(a.expected));
   const selected=rows.filter(row=>picked.includes(row.student.id));
   const billing=selected.filter(row=>row.type==="package");
-  const cards=selected.filter(row=>row.type!=="package"&&!row.review&&(!row.group||row.group.status==="pending")&&!row.present);
+  const cards=selected.filter(row=>row.type!=="package"&&!row.review&&(!row.group||row.group.status==="pending")&&!row.present&&(!row.exact||Boolean(row.group)));
   const describe=(entries:{student:{alias:string}}[])=>entries.map(row=>row.student.alias).join("、");
   function clockAction(studentId:string,visit?:BillableVisit):ClockChange{
     return {kind:visit?"departure":"arrival",requestId:id(),id:visit?.id??id(),expectedRevision:visit?.revision??0,studentId,date};
@@ -262,13 +263,13 @@ export function BillingToday({api,students,date,slot,data,groups,feeFilter,disab
         const {student,visits,sceneVisits,type,group,present,review,missing,contradictions,open:onsite}=row;
         const packageType=type==="package";
         const actual=occupiedMilliseconds(visits.filter(v=>v.status!=="conflict"&&!v.contradictions?.length));
-        const cardAction=!packageType&&!review&&!present&&(!group||group.status==="pending");
+        const cardAction=!packageType&&!review&&!present&&(!row.exact||Boolean(group))&&(!group||group.status==="pending");
         const latest=sceneVisits.find(v=>v===onsite)??sceneVisits.at(-1);
         const visible=showHistory?visits:latest?[latest]:[];
         return <tr key={student.id}>
           <td><input type="checkbox" aria-label={"选中 "+student.alias} checked={picked.includes(student.id)} disabled={locked||editing}
             onChange={e=>setPicked(e.target.checked?[...picked,student.id]:picked.filter(v=>v!==student.id))}/></td>
-          <th scope="row">{student.alias}<small>{student.grade} · {feeLabels[type]}{group?.planState==="expected"&&" · 预计"}</small></th>
+          <th scope="row">{student.alias}<small>{student.grade} · {feeLabels[type]}{row.expected&&" · 预计"}</small></th>
           <td>{review&&<small>{contradictions.length?"考勤矛盾 · 实际到课与"+contradictions.map(s=>s==="leave"?"请假":"缺勤").join("、")+"记录并存，待复核":"待复核 · 请核对实际考勤"}</small>}{visible.length?visible.map(v=><div key={v.id} className="course-visit">
             <span>{timeText(v.inAt)||"—"} 至 {timeText(v.outAt)||"待补录"}</span>
             <small>{sameDay&&v===onsite?"在校 · ":""}{sourceLabel[v.kind]} · {v.contradictions?.length?"请假或缺勤与实际到课矛盾":visitLabel[v.status]}</small>
@@ -282,6 +283,7 @@ export function BillingToday({api,students,date,slot,data,groups,feeFilter,disab
               onClick={()=>edit({kind:"time",studentId:student.id})}>补录</button>}
             {cardAction&&<button type="button" className="secondary" disabled={locked||editing||date>dayNow}
               onClick={()=>cardPresent([row])}>确认到课</button>}
+            {row.exact&&!group&&!present&&type!=="package"&&<button type="button" className="secondary" disabled={locked||editing} onClick={onPrecision}>精确签到</button>}
           </div>{visible.map(v=><div className="course-actions" key={v.id}>
             {v.kind==="clock"&&<button type="button" className="secondary" disabled={locked||editing}
               onClick={()=>edit({kind:"time",studentId:student.id,visit:v})}>更正时间</button>}
